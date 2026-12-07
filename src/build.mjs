@@ -71,6 +71,12 @@ const ICON = {
   up: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
 };
 
+// Build version in the app's file names. New pages must never run with the previous
+// build's app.js/app.css: GitHub Pages lets browsers cache files for 10 minutes, and the
+// previous service worker serves assets cache-first ignoring query strings. (Plain
+// app.js/app.css are kept for a page from the previous build, which then reloads.)
+let assetVersion = '';
+
 function layout({ title, description = '', rel, body, bodyClass = '', extraHead = '', earlyHead = '' }) {
   return `<!doctype html>
 <html lang="en">
@@ -85,14 +91,14 @@ function layout({ title, description = '', rel, body, bodyClass = '', extraHead 
 <script>try{var t=localStorage.getItem('cm-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 ${earlyHead}
 <link rel="stylesheet" href="${rel}assets/katex/katex.min.css">
-<link rel="stylesheet" href="${rel}assets/app.css">
+<link rel="stylesheet" href="${rel}assets/app.${assetVersion}.css">
 <link rel="manifest" href="${rel}manifest.webmanifest">
 <meta name="theme-color" content="#0d9488">
 ${extraHead}
 </head>
 <body class="${bodyClass}">
 ${body}
-<script type="module" src="${rel}assets/app.js"></script>
+<script type="module" src="${rel}assets/app.${assetVersion}.js"></script>
 </body>
 </html>
 `;
@@ -379,6 +385,8 @@ async function bundleClient(outDir, { minify = true, widgetCodes = [] } = {}) {
     .join('\n');
   const { code } = await esbuild.transform(css, { loader: 'css', minify });
   fs.writeFileSync(path.join(outDir, 'assets/app.css'), code);
+  fs.writeFileSync(path.join(outDir, `assets/app.${assetVersion}.css`), code);
+  fs.copyFileSync(path.join(outDir, 'assets/app.js'), path.join(outDir, `assets/app.${assetVersion}.js`));
   const katexDist = path.join(ROOT, 'node_modules/katex/dist');
   fs.mkdirSync(path.join(outDir, 'assets/katex/fonts'), { recursive: true });
   fs.copyFileSync(path.join(katexDist, 'katex.min.css'), path.join(outDir, 'assets/katex/katex.min.css'));
@@ -405,8 +413,7 @@ function writePwa(out, entries) {
     })
   );
   // Cache version changes with every build so stale pages get replaced.
-  const version = Date.now().toString(36);
-  const sw = fs.readFileSync(path.join(ROOT, 'src/client/sw.js'), 'utf8').replace('__VERSION__', version);
+  const sw = fs.readFileSync(path.join(ROOT, 'src/client/sw.js'), 'utf8').replaceAll('__VERSION__', assetVersion);
   fs.writeFileSync(path.join(out, 'sw.js'), sw);
 }
 
@@ -415,6 +422,7 @@ function writePwa(out, entries) {
  */
 export async function buildSite({ out = 'site', chatsDir = 'chats', password = process.env.CHAT_MIRROR_PASSWORD || '', log = console.log } = {}) {
   const t0 = Date.now();
+  assetVersion = t0.toString(36);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(out, '.nojekyll'), '');

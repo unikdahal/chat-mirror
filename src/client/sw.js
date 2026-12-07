@@ -8,7 +8,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(['./', './index.html', './assets/app.js', './assets/app.css', './assets/katex/katex.min.css']))
+      .then((c) => c.addAll(['./', './index.html', './assets/app.__VERSION__.js', './assets/app.__VERSION__.css', './assets/katex/katex.min.css'].map((u) => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -48,7 +48,9 @@ self.addEventListener('fetch', (event) => {
     caches.open(CACHE).then(async (cache) => {
       const hit = await cache.match(req, { ignoreSearch: true });
       if (hit && isAsset) return hit;
-      const net = fetch(req)
+      // Ask the server, not the HTTP cache: GitHub Pages lets browsers keep files for
+      // 10 minutes, and a page from the previous build must not be stored as current.
+      const net = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) cache.put(req, res.clone());
           return res;

@@ -71,14 +71,24 @@ export async function rememberedKey(kdf) {
     legacy = JSON.parse(localStorage.getItem(LEGACY_PW) || 'null');
   } catch {}
   if (legacy) {
+    // Stored (and the password dropped) by keepLegacyKey once it has opened something.
     const key = await deriveKey(legacy, kdf);
-    await storeKey(key, kdf, true);
-    try {
-      localStorage.removeItem(LEGACY_PW); // never keep the password itself
-    } catch {}
+    pendingLegacy = { key, kdf };
     return key;
   }
   return null;
+}
+
+let pendingLegacy = null;
+
+/** The key from a legacy remembered password worked: keep it, and drop the password. */
+export async function keepLegacyKey(key) {
+  if (pendingLegacy?.key !== key) return;
+  await storeKey(key, pendingLegacy.kdf, true);
+  pendingLegacy = null;
+  try {
+    localStorage.removeItem(LEGACY_PW); // never keep the password itself
+  } catch {}
 }
 
 export async function storeKey(key, kdf, remember) {

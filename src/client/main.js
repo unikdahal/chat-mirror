@@ -7,7 +7,7 @@ import { render } from 'preact';
 import { buildDil } from '../dil/host.js';
 import { primitives, setTexLoader, setTexRenderer } from '../dil/primitives.js';
 import { site, chunk, setupTurns, ensureTurn, warmFirstAnswers, adoptWarm, isLoaded } from './turns.js';
-import { rememberedKey, storeKey, forgetKey, deriveKey, loadChunk, session } from './vault.js';
+import { rememberedKey, keepLegacyKey, storeKey, forgetKey, deriveKey, loadChunk, session } from './vault.js';
 import { setupNotes } from './notes.js';
 import { setupSearch, setupProgress, setupOffline, setupHeadings, setupActions, setupSettings, setupShortcuts, setupLibrary, applyPrefs, precacheChat } from './features.js';
 
@@ -293,12 +293,42 @@ function setupFilter() {
 // Format v2 (src/chunks.mjs): one site key, remembered as a non-extractable CryptoKey.
 const TITLES_KEY = 'cm-titles:' + new URL('../', import.meta.url).pathname;
 
+/**
+ * A page from the previous build (an HTTP cache can hold pages for minutes after a
+ * deploy) running with this build's app: fetch it again, once. True = stop here.
+ */
+function stalePage(kdf) {
+  const MARK = 'cm-stale-reload';
+  if (kdf.v === 2) {
+    try {
+      sessionStorage.removeItem(MARK);
+    } catch {}
+    return false;
+  }
+  let tried = false;
+  try {
+    tried = !!sessionStorage.getItem(MARK);
+    sessionStorage.setItem(MARK, '1');
+  } catch {}
+  if (!tried) location.reload();
+  else {
+    // (An older lock screen shows its form at once: swap it for the notice.)
+    const note = document.querySelector('[data-unlocking]') || document.querySelector('[data-unlock], [data-index-unlock]');
+    if (note) {
+      note.hidden = false;
+      note.textContent = 'The site was just updated. Reload this page in a minute.';
+    }
+  }
+  return true;
+}
+
 /** Unlock flow shared by the library and chat pages. `open(key)` throws on a wrong key. */
 async function unlockWith(form, kdf, open) {
   const key = await rememberedKey(kdf);
   if (key) {
     try {
       await open(key);
+      await keepLegacyKey(key);
       return;
     } catch {
       await forgetKey(kdf); // password changed since: ask again
@@ -357,6 +387,7 @@ async function setupIndexVault() {
   const vaultEl = document.getElementById('cm-index-vault');
   if (!vaultEl) return;
   const kdf = JSON.parse(vaultEl.textContent);
+  if (stalePage(kdf)) return;
   site.locked = true;
   await unlockWith(document.querySelector('[data-index-unlock]'), kdf, async (key) => {
     const map = JSON.parse(await loadChunk(kdf.chunk, { key, aad: kdf.aad }));
@@ -380,6 +411,7 @@ async function setupLock() {
   const vaultEl = document.getElementById('cm-vault');
   if (!form || !vaultEl) return false;
   const kdf = JSON.parse(vaultEl.textContent);
+  if (stalePage(kdf)) return true;
   try {
     const known = JSON.parse(sessionStorage.getItem(TITLES_KEY) || '{}')[form.dataset.chatId];
     if (known) {
