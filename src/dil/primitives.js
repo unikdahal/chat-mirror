@@ -171,8 +171,10 @@ function borderInk(color) {
   return themeInk(color) ?? 'var(--dl-border)';
 }
 
-function textStyle({ color, weight, tabularNums, textAlign, width }) {
+function textStyle({ color, weight, tabularNums, textAlign, width, preserveWhitespace, textDecoration, lineThrough }) {
   return {
+    whiteSpace: preserveWhitespace ? 'pre-wrap' : undefined,
+    textDecoration: lineThrough ? 'line-through' : textDecoration,
     color: themeInk(color),
     fontWeight: weights[weight] ?? weight,
     fontVariantNumeric: tabularNums ? 'tabular-nums' : undefined,
@@ -198,6 +200,9 @@ function Text({ children, ...props }) {
     const attrs = svgAttributes(props);
     const fam = typeof props.fill === 'string' && hueFamily(props.fill);
     if (fam) attrs.fill = `var(--dl-ink-${fam})`;
+    // De-emphasised labels (fillOpacity ~0.4) read as disabled-but-legible, not invisible.
+    if (Number(props.fillOpacity) < 0.62) attrs['fill-opacity'] = 0.62;
+    if (Number(props.opacity) < 0.62) attrs.opacity = 0.62;
     return h('text', attrs, children);
   }
   return h('span', {
@@ -263,6 +268,7 @@ const svgAttributeNames = {
   colorInterpolation: 'color-interpolation',
   dominantBaseline: 'dominant-baseline',
   fillOpacity: 'fill-opacity',
+  textDecoration: 'text-decoration',
   fillRule: 'fill-rule',
   fontFamily: 'font-family',
   fontSize: 'font-size',
@@ -313,10 +319,13 @@ function svgPrimitive(tag) {
         attrs['fill-opacity'] = Math.max(0.8, opacity);
       } else if (opacity <= 0.45 && ['rect', 'circle', 'ellipse'].includes(tag)) {
         attrs['data-soft-fill'] = 'true';
+        // A tint, not a fill: labels sit on it, so keep it light enough for body text.
+        if (opacity > 0.3) attrs['fill-opacity'] = 0.3;
       }
     }
     if (stroke) attrs.stroke = `var(--dl-ink-${stroke})`;
-    if (props.fill == null && (tag === 'path' || tag === 'polyline') && props.stroke && props.stroke !== 'none') {
+    // Stroked shape without a fill = outline (slots, rings, frames), not a solid currentColor block.
+    if (props.fill == null && tag !== 'g' && props.stroke && props.stroke !== 'none') {
       attrs.fill = 'none';
     }
     if (tag === 'g' && Number(props.opacity) > 0) {
@@ -332,8 +341,8 @@ function Table({ columnSizing, children }) {
     h('table', { class: 'dl-table', 'data-sizing': columnSizing }, h('tbody', null, children)));
 }
 
-function TableCell({ align, header, colSpan, children }) {
-  return h(header ? 'th' : 'td', { colSpan, 'data-align': align, style: { textAlign: align } }, children);
+function TableCell({ align, header, colSpan, width, children }) {
+  return h(header ? 'th' : 'td', { colSpan, 'data-align': align, style: { textAlign: align, width: styleLength(width) } }, children);
 }
 
 function Button({ onClick, variant = 'solid', color = 'primary', size, block, disabled, uniform, children, ...props }) {
@@ -407,9 +416,9 @@ function SegmentedControl({ options = [], value, onChange, size, ...props }) {
     }, option.label)));
 }
 
-function Checkbox({ checked, onChange, lineThrough, children }) {
+function Checkbox({ checked, onChange, lineThrough, disabled, children }) {
   return h('label', { class: 'dl-choice' },
-    h('input', { type: 'checkbox', checked, onChange: (event) => onChange?.(event.currentTarget.checked) }),
+    h('input', { type: 'checkbox', checked, disabled, onChange: (event) => onChange?.(event.currentTarget.checked) }),
     h('span', { class: checked && lineThrough ? 'dl-crossed' : undefined }, children));
 }
 
@@ -421,10 +430,10 @@ function RadioGroup({ value, onChange, direction, children, ...props }) {
     role: 'radiogroup',
     'aria-label': props['aria-label'],
     onSubmit: (event) => event.preventDefault(),
-  }, h(RadioContext.Provider, { value: { value, onChange } }, children));
+  }, h(RadioContext.Provider, { value: { value, onChange, disabled: props.disabled } }, children));
 }
 
-function Radio({ value, children }) {
+function Radio({ value, disabled, children }) {
   const group = useContext(RadioContext);
   return h('label', { class: 'dl-choice' },
     h('input', {
@@ -432,6 +441,7 @@ function Radio({ value, children }) {
       name: 'dl-choice',
       value,
       checked: group?.value === value,
+      disabled: disabled || group?.disabled,
       onChange: () => group?.onChange?.(value),
     }),
     h('span', null, children));
@@ -590,7 +600,8 @@ export const primitives = Object.assign(Object.create(null), {
   grid: Grid,
   'grid-item': ({ children }) => h('div', { class: 'dl-grid-item' }, children),
   spacer: () => h('span', { class: 'dl-spacer', 'aria-hidden': 'true' }),
-  divider: () => h('hr', { class: 'dl-divider' }),
+  divider: ({ color }) => h('hr', { class: 'dl-divider', 'data-color': color }),
+  blockquote: ({ children }) => h('blockquote', { class: 'dl-quote' }, children),
   text: Text,
   title: Title,
   caption: Caption,
@@ -618,6 +629,7 @@ export const primitives = Object.assign(Object.create(null), {
   polyline: svgPrimitive('polyline'),
   polygon: svgPrimitive('polygon'),
   defs: ({ children }) => h('defs', null, children),
+  clipPath: ({ children, ...props }) => h('clipPath', svgAttributes(props), children),
   marker: ({ children, ...props }) => h('marker', svgAttributes(props), children),
   linearGradient: ({ children, ...props }) => h('linearGradient', svgAttributes(props), children),
   stop: (props) => h('stop', svgAttributes(props)),

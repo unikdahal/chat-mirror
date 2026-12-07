@@ -44,6 +44,7 @@ try {
         const before = errors.length;
         const c = root.locator(sel).nth(i);
         if (!(await c.count())) break; // DOM changed under us
+        if (await c.isDisabled().catch(() => false)) continue; // e.g. quiz locked after submit
         const tag = await c.evaluate((e) => e.tagName + (e.type ? ':' + e.type : '')).catch(() => '');
         const html0 = await root.innerHTML();
         try {

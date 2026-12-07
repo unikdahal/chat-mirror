@@ -1011,3 +1011,15 @@ a.dl-chip:focus-visible {
   .dl-choice { min-inline-size: 44px; justify-content: flex-start; }
   .dl-table .dl-choice { justify-content: center; }
 }
+
+.dl-divider[data-color="subtle"] { border-block-start-color: color-mix(in srgb, var(--dl-separator) 55%, transparent); }
+.dl-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 0 4px 14px;
+  border-inline-start: 3px solid var(--dl-border);
+  color: var(--dl-muted);
+}
+.dl-choice:has(input:disabled) { cursor: default; opacity: 0.6; }
