@@ -49,6 +49,12 @@ function makeRuntime(dil, nodeId) {
   const DIL = {
     useState: (init, opts) => { const v = typeof init === 'function' ? init() : init; return [v, (x) => { DIL.__setCalls.push([opts?.key, typeof x]); }]; },
     useConstants: () => constants,
+    useMemo: (f) => f(),
+    useCallback: (f) => f,
+    useRef: (v) => ({ current: v }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useReducer: (r, init) => [init, () => {}],
     useAppData: sel => sel(appData),
     render: el => { DIL.__root = el; },
     __setCalls: [],

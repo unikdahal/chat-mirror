@@ -7,7 +7,7 @@
 // the primitives map (src/dil/primitives.js). Works in Node (SSR) and browser.
 
 import { h, Fragment, createContext } from 'preact';
-import { useState, useContext } from 'preact/hooks';
+import { useState, useContext, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useReducer } from 'preact/hooks';
 
 /** Per-program data: { components, codeBlocks, cdw, constants, persist?: {get,set} } */
 export const DilContext = createContext(null);
@@ -68,6 +68,13 @@ export function buildDil(block, primitives, opts = {}) {
         });
       return [v, set];
     },
+    // React-style hooks newer programs use (e.g. useMemo for simulations).
+    useMemo,
+    useCallback,
+    useRef,
+    useEffect,
+    useLayoutEffect,
+    useReducer,
     useConstants() {
       return useContext(DilContext).constants;
     },

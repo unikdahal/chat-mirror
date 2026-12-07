@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 
 const OUT = path.resolve(process.argv[2] || '.cache/locked');
-const PW = process.argv[3] || 'test-pass-123';
+const PW = process.argv[3] || process.env.CHAT_MIRROR_PASSWORD || 'test-pass-123';
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -68,6 +68,18 @@ try {
   await page.reload({ waitUntil: 'load' });
   await page.locator('.cm-thread').waitFor({ timeout: 30000 });
   check(true, 'remembered password auto-unlocks');
+  // Every other chat in the library: auto-unlocks with the remembered password, all widgets live.
+  await page.goto(base, { waitUntil: 'load' });
+  const hrefs = await page.locator('a.cm-card').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+  for (const href of hrefs.slice(1)) {
+    await page.goto(base + href, { waitUntil: 'load' });
+    await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+    const m = await page.locator('.dl-root[data-w]').count();
+    for (let i = 0; i < m; i++) await page.locator('.dl-root[data-w]').nth(i).scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
+    const on = await page.$$eval('.dl-root[data-w]', (els) => els.filter((e) => e.dataset.live === 'on').length);
+    check(on === m, `chat ${hrefs.indexOf(href) + 1}/${hrefs.length}: ${on}/${m} widgets live`);
+  }
   check(errors.length === 0, `no page errors ${errors.slice(0, 3).join(' | ')}`);
 } finally {
   await browser.close();

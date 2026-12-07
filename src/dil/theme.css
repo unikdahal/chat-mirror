@@ -287,6 +287,7 @@
   background: var(--dl-surface-tertiary);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+  overflow-wrap: anywhere;
 }
 
 .dl-list {
@@ -913,4 +914,100 @@ a.dl-chip:focus-visible {
   .dl-segmented button {
     transition: none;
   }
+}
+
+/* ---- additions for newer programs ---- */
+.dl-title[data-size="3xl"] {
+  font-size: 2.125rem;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+.dl-list li + li {
+  margin-block-start: var(--dl-list-gap, 0.35em);
+}
+/* Step list: numbered circles joined by a vertical connector line. */
+.dl-list[data-connector] {
+  list-style: none;
+  padding-inline-start: 0;
+  counter-reset: dl-step;
+}
+.dl-list[data-connector] > li {
+  position: relative;
+  padding-inline-start: 2.25rem;
+  min-height: 1.75rem;
+  counter-increment: dl-step;
+}
+.dl-list[data-connector] > li::before {
+  content: counter(dl-step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--dl-accent-ink, #fff);
+  background: var(--dl-accent, #0d9488);
+}
+.dl-list[data-connector][data-marker="bullet"] > li::before,
+.dl-list[data-connector]:not([data-marker]) > li::before {
+  content: '';
+  width: 0.75rem;
+  height: 0.75rem;
+  top: 0.4em;
+  left: 0.375rem;
+}
+.dl-list[data-connector] > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: calc(0.75rem - 1px);
+  top: 1.6rem;
+  bottom: calc(-1 * var(--dl-list-gap, 0.35em) + 0.1rem);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--dl-border-strong, color-mix(in srgb, currentColor 22%, transparent));
+}
+.dl-list[data-connector="dashed"] > li:not(:last-child)::after {
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, currentColor 30%, transparent) 0 4px, transparent 4px 8px);
+}
+.dl-table[data-sizing="equal"] {
+  table-layout: fixed;
+}
+.dl-row[data-boxed] {
+  display: flex;
+  min-width: 0;
+}
+/* A row with an explicit height is a track (stacked bar, meter): segments fill it. */
+.dl-row[data-boxed][style*="height"] { align-items: stretch; }
+.dl-row[data-boxed][style*="height"] > .dl-box { align-items: center; justify-content: center; }
+/* Labelled segment narrower than its label: grow to fit instead of spilling white text onto the track. */
+.dl-row > .dl-box[data-percent-width]:has(> .dl-text:only-child, > .dl-caption:only-child) {
+  min-inline-size: max-content;
+  padding-inline: 4px;
+}
+.dl-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 4.5em;
+  font-family: var(--dl-mono, ui-monospace, monospace);
+  line-height: 1.5;
+}
+.dl-field[data-size="sm"] {
+  min-height: 32px;
+  font-size: 0.8125rem;
+  padding-block: 4px;
+}
+.dl-select[data-block="false"] {
+  width: auto;
+  justify-self: start;
+}
+
+/* Phone: bare checkboxes (e.g. in table cells) still get a 44px target. */
+@media (pointer: coarse), (max-width: 640px) {
+  .dl-choice { min-inline-size: 44px; justify-content: flex-start; }
+  .dl-table .dl-choice { justify-content: center; }
 }

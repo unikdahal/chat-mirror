@@ -137,7 +137,9 @@ function measure({ targets, roots, phone }) {
       if (el !== widget && box.width > 0 && box.height > 0 && !scrolls(parent) && css(parent).display !== 'inline') {
         const outer = rect(parent);
         const overflow = Math.max(outer.left - box.left, box.right - outer.right);
-        if (overflow > tolerance) report('overflow', el, `${format(overflow)}px beyond ${snippet(parent)}`);
+        // Inline code's own padding pokes a few px past its text span: normal typography, not overflow.
+        const slack = el.matches('code') && css(el).display === 'inline' ? 6 : tolerance;
+        if (overflow > slack) report('overflow', el, `${format(overflow)}px beyond ${snippet(parent)}`);
       }
 
       if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + tolerance && !scrolls(el)) {

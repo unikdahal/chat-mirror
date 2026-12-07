@@ -35,13 +35,49 @@ const diagramPaint = {
   '#db2777': 'pink',
 };
 
+/**
+ * Any saturated mid-tone hex → nearest hue family, so palettes we have never
+ * seen still get theme-aware ink (readable in light AND dark). Whites, blacks
+ * and greys outside the mid range are left untouched.
+ */
+const familyCache = new Map();
+function hueFamily(color) {
+  if (typeof color !== 'string') return null;
+  const key = color.toLowerCase();
+  if (familyCache.has(key)) return familyCache.get(key);
+  let fam = null;
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(key);
+  if (m) {
+    let hex = m[1];
+    if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (sat < 0.3) {
+      // Mid greys follow the theme; light/dark greys are deliberate contrast pairs.
+      if (l > 0.3 && l < 0.7) fam = 'slate';
+    } else if (l > 0.15 && l < 0.85) {
+      {
+        let hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        hue = (hue * 60 + 360) % 360;
+        fam = hue < 15 || hue >= 345 ? 'red' : hue < 65 ? 'amber' : hue < 195 ? 'teal' : hue < 255 ? 'blue' : hue < 290 ? 'purple' : 'pink';
+      }
+    }
+  }
+  familyCache.set(key, fam);
+  return fam;
+}
+
 const surfaces = {
   surface: 'var(--dl-surface)',
   'surface-secondary': 'var(--dl-surface-secondary)',
   'surface-tertiary': 'var(--dl-surface-tertiary)',
 };
 
-const radii = { sm: '6px', md: '9px', lg: '12px', full: '999px' };
+const radii = { xs: '4px', sm: '6px', md: '9px', lg: '12px', xl: '16px', '2xl': '20px', full: '999px' };
 const weights = { normal: 400, medium: 500, semibold: 600, bold: 700 };
 const cornerNames = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'];
 const sides = ['top', 'right', 'bottom', 'left'];
@@ -64,17 +100,22 @@ function flexStyle({ gap, align, justify, wrap }) {
 }
 
 function boxStyle(props) {
-  const { direction, background, radius, border, size, width, height, minHeight, flex, clip, padding } = props;
+  const { direction, background, radius, border, size, width, height, minHeight, maxHeight, minWidth, maxWidth, flex, clip, scrollable, padding } = props;
   const style = {
     ...flexStyle(props),
     '--dl-stack-gap': styleLength(space(props.gap)),
     flexDirection: direction === 'row' ? 'row' : undefined,
-    width: size ?? width,
-    height: size ?? height,
-    minHeight,
+    width: styleLength(size ?? width),
+    height: styleLength(size ?? height),
+    minHeight: styleLength(minHeight),
+    maxHeight: styleLength(maxHeight),
+    minWidth: styleLength(minWidth),
+    maxWidth: styleLength(maxWidth),
     flex: flex == null ? undefined : String(flex),
-    overflow: clip ? 'hidden' : undefined,
+    overflow: scrollable ? 'auto' : clip ? 'hidden' : undefined,
     background: surfaces[background] ?? background,
+    // White on this fill below 3:1 → labels switch to near-black.
+    '--dl-on-fill': hexLuminance(background) == null ? undefined : 1.05 / (hexLuminance(background) + 0.05) < 3 ? '#16202c' : '#fff',
     borderStyle: border ? 'solid' : undefined,
     borderWidth: border ? border.size ?? 1 : undefined,
     borderColor: border ? borderInk(border.color) : undefined,
@@ -104,13 +145,28 @@ function styleLength(value) {
   return typeof value === 'number' ? `${value}px` : value;
 }
 
+function hexLuminance(color) {
+  const m = typeof color === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+  if (!m) return null;
+  let hex = m[1];
+  if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+  const lin = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+}
+
+const whiteInk = new Set(['white', '#fff', '#ffffff']);
+
 function themeInk(color) {
-  return colors[color] ?? inkColors[color?.toLowerCase()] ?? color;
+  // White text on a painted segment: the segment decides (see --dl-on-fill in boxStyle).
+  if (typeof color === 'string' && whiteInk.has(color.toLowerCase())) return 'var(--dl-on-fill, #fff)';
+  const fam = colors[color] || inkColors[color?.toLowerCase()] ? null : hueFamily(color);
+  return colors[color] ?? inkColors[color?.toLowerCase()] ?? (fam ? `var(--dl-ink-${fam})` : color);
 }
 
 function borderInk(color) {
   const hex = /^([#][a-f0-9]{6})([a-f0-9]{2})$/i.exec(color);
-  const ink = hex && inkColors[hex[1].toLowerCase()];
+  const fam = hex && hueFamily(hex[1]);
+  const ink = hex && (inkColors[hex[1].toLowerCase()] ?? (fam ? `var(--dl-ink-${fam})` : null));
   if (ink) return `color-mix(in srgb, ${ink} ${parseInt(hex[2], 16) / 255 * 100}%, transparent)`;
   return themeInk(color) ?? 'var(--dl-border)';
 }
@@ -138,7 +194,12 @@ const Caption = textPrimitive('span', 'dl-caption');
 const Label = textPrimitive('span', 'dl-label');
 
 function Text({ children, ...props }) {
-  if (useContext(SvgContext)) return h('text', svgAttributes(props), children);
+  if (useContext(SvgContext)) {
+    const attrs = svgAttributes(props);
+    const fam = typeof props.fill === 'string' && hueFamily(props.fill);
+    if (fam) attrs.fill = `var(--dl-ink-${fam})`;
+    return h('text', attrs, children);
+  }
   return h('span', {
     class: props.inline ? 'dl-text dl-inline' : 'dl-text',
     'data-size': props.size,
@@ -150,8 +211,12 @@ function Card({ gap, children }) {
   return h('div', { class: 'dl-card', style: { '--dl-stack-gap': styleLength(space(gap)) } }, children);
 }
 
+const boxOnlyProps = ['height', 'width', 'radius', 'clip', 'background', 'padding', 'minHeight', 'maxHeight', 'minWidth', 'flex', 'border', 'scrollable'];
+
 function Row({ children, ...props }) {
-  return h('div', { class: 'dl-row', style: flexStyle(props) }, children);
+  // Rows can carry box styling too (e.g. a clipped, rounded stacked-bar track).
+  const style = boxOnlyProps.some((k) => props[k] != null) ? { ...boxStyle(props), flexDirection: 'row' } : flexStyle(props);
+  return h('div', { class: 'dl-row', 'data-boxed': style.flexDirection ? true : undefined, style }, children);
 }
 
 function Box({ children, ...props }) {
@@ -209,6 +274,13 @@ const svgAttributeNames = {
   strokeMiterlimit: 'stroke-miterlimit',
   strokeOpacity: 'stroke-opacity',
   strokeWidth: 'stroke-width',
+  markerEnd: 'marker-end',
+  markerStart: 'marker-start',
+  markerMid: 'marker-mid',
+  markerWidth: 'markerWidth',
+  markerHeight: 'markerHeight',
+  stopColor: 'stop-color',
+  stopOpacity: 'stop-opacity',
   textAnchor: 'text-anchor',
   vectorEffect: 'vector-effect',
 };
@@ -219,7 +291,8 @@ function svgAttributes(props) {
   return attrs;
 }
 
-function Svg({ children, ...props }) {
+function Svg({ children, size, ...props }) {
+  if (size != null) props = { ...props, width: props.width ?? size, height: props.height ?? size };
   return h('svg', {
     xmlns: 'http://www.w3.org/2000/svg',
     class: 'dl-svg',
@@ -231,8 +304,8 @@ function Svg({ children, ...props }) {
 function svgPrimitive(tag) {
   return ({ children, ...props }) => {
     const attrs = svgAttributes(props);
-    const fill = diagramPaint[props.fill?.toLowerCase()];
-    const stroke = diagramPaint[props.stroke?.toLowerCase()];
+    const fill = diagramPaint[props.fill?.toLowerCase()] ?? hueFamily(props.fill);
+    const stroke = diagramPaint[props.stroke?.toLowerCase()] ?? hueFamily(props.stroke);
     if (fill) {
       const opacity = Number(props.fillOpacity ?? 1);
       if (opacity >= 0.5) {
@@ -254,9 +327,9 @@ function svgPrimitive(tag) {
   };
 }
 
-function Table({ children }) {
+function Table({ columnSizing, children }) {
   return h('div', { class: 'dl-table-scroll' },
-    h('table', { class: 'dl-table' }, h('tbody', null, children)));
+    h('table', { class: 'dl-table', 'data-sizing': columnSizing }, h('tbody', null, children)));
 }
 
 function TableCell({ align, header, colSpan, children }) {
@@ -364,18 +437,32 @@ function Radio({ value, children }) {
     h('span', null, children));
 }
 
-function Select({ options = [], value, onChange, ...props }) {
+function Select({ options = [], value, onChange, size, block, ...props }) {
   return h('select', {
     class: 'dl-field dl-select',
+    'data-size': size,
+    'data-block': block === false ? 'false' : undefined,
     value,
     'aria-label': props['aria-label'],
     onChange: (event) => onChange?.(event.currentTarget.value),
   }, options.map((option) => h('option', { key: option.value, value: option.value }, option.label)));
 }
 
-function Input({ value, onChange, inputType = 'text', placeholder, invalid, ...props }) {
+function Textarea({ value, onChange, rows = 3, placeholder, ...props }) {
+  return h('textarea', {
+    class: 'dl-field dl-textarea',
+    rows,
+    value,
+    placeholder,
+    'aria-label': props['aria-label'],
+    onInput: (event) => onChange?.(event.currentTarget.value),
+  });
+}
+
+function Input({ value, onChange, inputType = 'text', placeholder, invalid, size, ...props }) {
   return h('input', {
     class: 'dl-field',
+    'data-size': size,
     type: inputType, value, placeholder,
     'aria-label': props['aria-label'],
     'aria-invalid': invalid || undefined,
@@ -383,7 +470,7 @@ function Input({ value, onChange, inputType = 'text', placeholder, invalid, ...p
   });
 }
 
-const iconSizes = { xs: 12, sm: 16, md: 20, lg: 24, xl: 28, '2xl': 32 };
+const iconSizes = { xs: 12, sm: 16, md: 20, lg: 24, xl: 28, '2xl': 32, '3xl': 40, '4xl': 48 };
 const iconAliases = {
   'alert-circle': 'circle-alert',
   'alert-triangle': 'triangle-alert',
@@ -512,7 +599,13 @@ export const primitives = Object.assign(Object.create(null), {
   code: ({ children }) => h('code', { class: 'dl-code' }, children),
   label: Label,
   badge: Badge,
-  list: ({ marker, children }) => h(marker === 'number' ? 'ol' : 'ul', { class: 'dl-list' }, children),
+  list: ({ marker, connector, gap, children }) =>
+    h(marker === 'number' ? 'ol' : 'ul', {
+      class: 'dl-list',
+      'data-connector': connector,
+      'data-marker': marker,
+      style: gap != null ? { '--dl-list-gap': `${space(gap)}px` } : undefined,
+    }, children),
   'list-item': ({ children }) => h('li', null, children),
   math: MathText,
   svg: Svg,
@@ -523,6 +616,17 @@ export const primitives = Object.assign(Object.create(null), {
   line: svgPrimitive('line'),
   path: svgPrimitive('path'),
   polyline: svgPrimitive('polyline'),
+  polygon: svgPrimitive('polygon'),
+  defs: ({ children }) => h('defs', null, children),
+  marker: ({ children, ...props }) => h('marker', svgAttributes(props), children),
+  linearGradient: ({ children, ...props }) => h('linearGradient', svgAttributes(props), children),
+  stop: (props) => h('stop', svgAttributes(props)),
+  tspan: ({ children, ...props }) => {
+    const attrs = svgAttributes(props);
+    const fam = typeof props.fill === 'string' && hueFamily(props.fill);
+    if (fam) attrs.fill = `var(--dl-ink-${fam})`;
+    return h('tspan', attrs, children);
+  },
   table: Table,
   'table-row': ({ children }) => h('tr', null, children),
   'table-cell': TableCell,
@@ -535,6 +639,7 @@ export const primitives = Object.assign(Object.create(null), {
   radio: Radio,
   select: Select,
   input: Input,
+  textarea: Textarea,
   icon: Icon,
   Cite,
   Link,
