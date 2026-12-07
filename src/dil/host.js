@@ -9,6 +9,23 @@
 import { h, Fragment, createContext } from 'preact';
 import { useState, useContext, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useReducer } from 'preact/hooks';
 
+/**
+ * ChatGPT's widget runtime API (`GenUI.issueNewTurn(prompt)`, `GenUI.copy(text)`, …),
+ * backed by whatever the page provides. Unknown methods are harmless no-ops so a
+ * future API never crashes a widget.
+ */
+function makeGenUI(impl = {}) {
+  return new Proxy(impl, {
+    get(target, name) {
+      if (typeof name !== 'string') return undefined;
+      if (typeof target[name] === 'function') return target[name];
+      return () => {
+        if (typeof console !== 'undefined') console.info(`[chat-mirror] GenUI.${name} is not available in the mirror`);
+      };
+    },
+  });
+}
+
 /** Per-program data: { components, codeBlocks, cdw, constants, persist?: {get,set} } */
 export const DilContext = createContext(null);
 
@@ -30,7 +47,7 @@ function compile(code) {
   if (!entry) {
     const names = componentNames(code);
     // eslint-disable-next-line no-new-func
-    entry = { names, fn: new Function('DIL', '__dil', ...names, code) };
+    entry = { names, fn: new Function('DIL', '__dil', 'GenUI', ...names, code) };
     compiled.set(code, entry);
   }
   return entry;
@@ -40,7 +57,7 @@ function compile(code) {
  * Build the vnode tree for one DIL block.
  * @param {object} block  normalized dil block {code, constants, components, codeBlocks, cdw}
  * @param {object} primitives  map from DIL type name -> Preact component (must include Cite, FileCite, Link, MemoryCite, Unknown)
- * @param {object} [opts] { persist: {get(key), set(key,value)} }
+ * @param {object} [opts] { persist: {get(key), set(key,value)}, genui: host actions (see makeGenUI) }
  */
 export function buildDil(block, primitives, opts = {}) {
   const persist = opts.persist || null;
@@ -102,7 +119,7 @@ export function buildDil(block, primitives, opts = {}) {
     __root: null,
   };
   const { names, fn } = compile(block.code);
-  fn(DIL, __dil, ...names.map((name) => primitives[name] ?? primitives.UnknownComponent));
+  fn(DIL, __dil, makeGenUI(opts.genui), ...names.map((name) => primitives[name] ?? primitives.UnknownComponent));
   const ctx = {
     constants: block.constants || {},
     components: block.components || {},

@@ -111,6 +111,19 @@ try {
   check(await page.locator('.cm-help-box').isVisible(), 'shortcut help opens');
   await page.screenshot({ path: path.join(SHOTS, 'help.png') });
 
+  // GenUI.issueNewTurn: "Start Session N" jumps to where that prompt was sent in this chat
+  await page.keyboard.press('Escape');
+  const sessionBtn = page.locator('.dl-root[data-w] button', { hasText: /^Start Session \d/ }).first();
+  if (await sessionBtn.count()) {
+    const holder = sessionBtn.locator('xpath=ancestor::div[contains(@class,"dl-root")][1]');
+    for (let i = 0; i < 4 && (await holder.getAttribute('data-live')) !== 'on'; i++) { await holder.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); }
+    await sessionBtn.scrollIntoViewIfNeeded();
+    await sessionBtn.click();
+    await page.waitForTimeout(400);
+    const hash = await page.evaluate(() => location.hash);
+    check(/^#t\d+$/.test(hash) && (await page.locator(`${hash}.cm-user`).count()) === 1, `session button jumps to its prompt (${hash})`);
+  }
+
   check(errors.length === 0, `no errors ${errors.slice(0, 3).join(' | ')}`);
 } finally {
   await browser.close();

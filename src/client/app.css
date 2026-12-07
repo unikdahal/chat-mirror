@@ -1132,3 +1132,14 @@ a {
   margin: 0;
   font-size: 13px;
 }
+
+/* GenUI action feedback */
+.cm-flash {
+  position: fixed; left: 50%; bottom: 24px; z-index: 60;
+  transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  max-width: min(92vw, 420px); padding: 10px 14px; border-radius: 10px;
+  background: var(--cm-fg); color: var(--cm-bg);
+  font-size: 14px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  transition: opacity 0.18s, transform 0.18s;
+}
+.cm-flash.is-on { opacity: 1; transform: translate(-50%, 0); }

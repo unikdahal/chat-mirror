@@ -71,6 +71,68 @@ async function loadProgram(el) {
   return res.json();
 }
 
+/* ---------- GenUI: ChatGPT widget actions, mapped onto the archive ---------- */
+const squash = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function flash(message) {
+  let el = document.querySelector('.cm-flash');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'cm-flash';
+    el.setAttribute('role', 'status');
+    document.body.append(el);
+  }
+  el.textContent = message;
+  el.classList.add('is-on');
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => el.classList.remove('is-on'), 3200);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(String(text ?? ''));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The later prompt in this chat that a "Start Session N" button would have sent, if any. */
+function findPromptTurn(prompt) {
+  const want = squash(prompt);
+  if (!want) return null;
+  const head = want.slice(0, 80);
+  let best = null;
+  let bestScore = 0;
+  for (const turn of document.querySelectorAll('.cm-turn.cm-user')) {
+    const have = squash(turn.querySelector('.cm-bubble')?.textContent);
+    if (!have) continue;
+    if (have === want || have.startsWith(head) || want.startsWith(have.slice(0, 80))) return turn;
+    // Token overlap for lightly edited prompts.
+    const a = new Set(want.split(' '));
+    const b = have.split(' ');
+    const score = b.filter((w) => a.has(w)).length / Math.max(a.size, b.length);
+    if (score > bestScore) [best, bestScore] = [turn, score];
+  }
+  return bestScore >= 0.8 ? best : null;
+}
+
+const genui = {
+  issueNewTurn(prompt) {
+    const turn = findPromptTurn(prompt);
+    if (turn) {
+      history.pushState(null, '', `#${turn.id}`);
+      turn.scrollIntoView({ block: 'start' });
+      flash('Jumped to this session in the archive');
+      return;
+    }
+    copyText(prompt).then((ok) => flash(ok ? 'Prompt copied — paste it into ChatGPT to continue' : 'This would start a new ChatGPT message (not available in the mirror)'));
+  },
+  copy(text) {
+    copyText(text).then((ok) => flash(ok ? 'Copied' : 'Copy failed'));
+  },
+};
+
 const serverHtml = new WeakMap(); // pristine SSR markup, for "Reset activities"
 
 function activate(el, chatId) {
@@ -83,7 +145,7 @@ function activate(el, chatId) {
       const persist = { get: (k) => store.get(prefix + k), set: (k, v) => store.set(prefix + k, v) };
       // render() over existing children reuses the server DOM and diffs props,
       // so restored state (persisted answers) shows correctly without flashing.
-      render(buildDil(program, primitives, { persist }), el);
+      render(buildDil(program, primitives, { persist, genui }), el);
       el.dataset.live = 'on';
     })
     .catch((err) => {
