@@ -322,7 +322,9 @@ for (const { name, width, height, ...options } of modes) {
       const reportFile = path.join(folder, 'report.json');
       await mkdir(folder, { recursive: true });
 
-      for (const widget of widgets) await widget.scrollIntoViewIfNeeded();
+      for (let pass = 0; pass < 3; pass++) {
+        for (const widget of widgets) if (!(await widget.getAttribute('data-live'))) await widget.scrollIntoViewIfNeeded();
+      }
       await page.locator(`${roots}:not([data-live="on"], [data-live="error"])`).first().waitFor({ state: 'detached', timeout: 45000 });
       const live = await page.locator(roots).evaluateAll((elements) => elements.map((el) => el.dataset.live));
       const failure = live.findIndex((state) => state !== 'on');

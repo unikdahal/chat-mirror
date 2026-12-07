@@ -50,6 +50,18 @@ function scanBalanced(src, start) {
   return null;
 }
 
+/** Code with string/template literal contents blanked, so identifiers inside text don't count. */
+function stripStrings(code) {
+  return code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (lit) =>
+    // Template literals keep their ${…} expressions: those are code.
+    lit[0] === '`' ? ` ${[...lit.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]).join(' ; ')} ` : '""');
+}
+
+/** `name` used as a free variable: not a property access (`.name`) nor an object key (`name:`). */
+function referencesFree(bare, name) {
+  return new RegExp(`(?<![.\\w$])${name}(?![\\w$])(?!\\s*:(?!:))`).test(bare);
+}
+
 function declares(code, name) {
   return new RegExp(`(?:const|let|var)\\s+${name}\\s*=|(?:const|let|var)\\s*\\[[^\\]]*\\b${name}\\b[^\\]]*\\]\\s*=`).test(code);
 }
@@ -57,18 +69,22 @@ function declares(code, name) {
 /**
  * @param {string} code    compiled DIL program
  * @param {string} source  the assistant message's source text (contains `{@body …}` blocks)
+ * @param {string} [chatSource]  every message's source; models sometimes reuse a helper
+ *   (e.g. a hex formatter) declared in an earlier widget of the same chat
  * @returns {{ code: string, recovered: string[] }}
  */
-export function recoverDroppedDeclarations(code, source) {
+export function recoverDroppedDeclarations(code, source, chatSource = '') {
   const recovered = [];
-  if (!source || !code || !source.includes('{@body')) return { code, recovered };
+  source = `${source || ''}\n${chatSource || ''}`;
+  if (!code || !source.includes('{@body')) return { code, recovered };
   const anchor = 'const __dilConstants=DIL.useConstants();';
   const at = code.indexOf(anchor);
   if (at < 0) return { code, recovered };
   const inject = [];
+  const bare = stripStrings(code);
   for (const m of source.matchAll(/\{@body\s+(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/g)) {
     const name = m[1];
-    if (declares(code, name) || !new RegExp(`\\b${name}\\b`).test(code) || recovered.includes(name)) continue;
+    if (declares(code, name) || !referencesFree(bare, name) || recovered.includes(name)) continue;
     const block = scanBalanced(source, m.index);
     if (!block) continue;
     // block.text is "{@body const NAME = <rhs>}"
@@ -80,13 +96,22 @@ export function recoverDroppedDeclarations(code, source) {
     } catch {
       continue;
     }
-    if (value === undefined || typeof value === 'function') continue;
-    inject.push(`const ${name}=${JSON.stringify(value)};`);
+    if (value === undefined) continue;
+    // Data is re-serialised; a helper function keeps its (repaired) source — if it needs
+    // something missing it throws at call time inside __dilSafe, exactly as before.
+    inject.push(`const ${name}=${typeof value === 'function' ? rhs : JSON.stringify(value)};`);
     recovered.push(name);
   }
   if (!inject.length) return { code, recovered };
   const pos = at + anchor.length;
-  return { code: code.slice(0, pos) + inject.join('') + code.slice(pos), recovered };
+  const next = code.slice(0, pos) + inject.join('') + code.slice(pos);
+  try {
+    // eslint-disable-next-line no-new-func
+    new Function('DIL', '__dil', next); // e.g. a clash with a declaration we failed to see
+  } catch {
+    return { code, recovered: [] };
+  }
+  return { code: next, recovered };
 }
 
 function declaredNames(code) {

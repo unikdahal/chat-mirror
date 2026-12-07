@@ -12,6 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { loadConversation } from '../src/fetch.mjs';
 import { normalizeShare } from '../src/normalize.mjs';
+import { embedImages } from '../src/images.mjs';
 import { listChats, readChat, saveChat } from '../src/store.mjs';
 
 const [, , cmd, ...rest] = process.argv;
@@ -42,6 +43,8 @@ async function cmdAdd(inputs) {
       const locked = !!process.env.CHAT_MIRROR_PASSWORD;
       const { payload, sourceUrl } = await loadConversation(input, { log: (m) => !locked && console.log(m) });
       const chat = normalizeShare(payload, { sourceUrl });
+      const images = await embedImages(chat, { log: (m) => !locked && console.log(m) });
+      if (images.total) console.log(`  images: ${images.embedded}/${images.total} embedded`);
       const { slug, file } = saveChat(chat, chatsDir);
       const widgets = chat.turns.flatMap((t) => t.blocks).filter((b) => b.type === 'dil').length;
       console.log(`✓ ${locked ? 'chat' : chat.title}  →  ${file}  (${chat.turns.length} turns, ${widgets} rich blocks)`);

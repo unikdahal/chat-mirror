@@ -37,3 +37,16 @@ test('leaves expressions the source does not spell as literal braces', () => {
   const c = `${head}return __dilSafe(()=>(A,B),null)}))`;
   assert.deepEqual(restoreLiteralBraces(c, 'no braces here A,B').restored, []);
 });
+
+test('borrows a helper function declared in another message of the chat', () => {
+  const c = `${head}return __dilSafe(()=>(\`addr \${hx(255)}H\`),null)}))`;
+  const other = '{@body const hx=(n,w=2)=>n.toString(16).toUpperCase().padStart(w,"0")}';
+  const out = recoverDroppedDeclarations(c, 'no decl here', other);
+  assert.deepEqual(out.recovered, ['hx']);
+  assert.ok(out.code.includes('const hx=(n,w=2)=>'));
+});
+
+test('ignores names that only appear as property keys, member access or text', () => {
+  const c = `${head}const o={questions:1};return [o.questions,"questions"]}))`;
+  assert.deepEqual(recoverDroppedDeclarations(c, '', '{@body const questions=[1,2]}').recovered, []);
+});

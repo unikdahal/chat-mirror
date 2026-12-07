@@ -67,8 +67,14 @@ try {
 
       // Activate every widget by scrolling it into view.
       const n = await page.locator('.dl-root[data-w]').count();
-      for (let i = 0; i < n; i++) {
-        await page.locator('.dl-root[data-w]').nth(i).scrollIntoViewIfNeeded();
+      // Several passes: content-visibility estimates resolve while scrolling and can push a
+      // widget back out of view before its observer fires.
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 0; i < n; i++) {
+          const el = page.locator('.dl-root[data-w]').nth(i);
+          if (!(await el.getAttribute('data-live'))) await el.scrollIntoViewIfNeeded();
+        }
+        await page.waitForTimeout(300);
       }
       await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on' || e.dataset.live === 'error'), null, { timeout: 30000 }).catch(() => {});
       const live = await page.$$eval('.dl-root[data-w]', (els) => els.map((e) => e.dataset.live));

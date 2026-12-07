@@ -212,7 +212,12 @@ a {
 .cm-turn {
   margin: 0 0 28px;
   content-visibility: auto;
-  contain-intrinsic-size: auto 1200px;
+  /* --cm-est: build-time height estimate (desktop px) so off-screen answers reserve
+     roughly the right space and jumps/TOC links don't land 50,000px off. */
+  contain-intrinsic-size: auto calc(var(--cm-est, 1200) * 1px);
+}
+@media (max-width: 640px) {
+  .cm-turn { contain-intrinsic-size: auto calc(var(--cm-est, 1200) * 1.22px); }
 }
 .cm-user {
   display: flex;

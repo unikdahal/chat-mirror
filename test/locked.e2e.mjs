@@ -61,7 +61,7 @@ try {
   await page.locator('.cm-thread').waitFor({ timeout: 30000 });
   check((await page.locator('.cm-turn').count()) > 0, 'unlocked chat renders');
   const n = await page.locator('.dl-root[data-w]').count();
-  for (let i = 0; i < n; i++) await page.locator('.dl-root[data-w]').nth(i).scrollIntoViewIfNeeded();
+  for (let pass = 0; pass < 3; pass++) for (let i = 0; i < n; i++) { const el = page.locator('.dl-root[data-w]').nth(i); if (!(await el.getAttribute('data-live'))) await el.scrollIntoViewIfNeeded(); }
   await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
   const live = await page.$$eval('.dl-root[data-w]', (els) => els.filter((e) => e.dataset.live === 'on').length);
   check(live === n, `${live}/${n} widgets live after unlock`);
@@ -75,7 +75,7 @@ try {
     await page.goto(base + href, { waitUntil: 'load' });
     await page.locator('.cm-thread').waitFor({ timeout: 30000 });
     const m = await page.locator('.dl-root[data-w]').count();
-    for (let i = 0; i < m; i++) await page.locator('.dl-root[data-w]').nth(i).scrollIntoViewIfNeeded();
+    for (let pass = 0; pass < 3; pass++) for (let i = 0; i < m; i++) { const el = page.locator('.dl-root[data-w]').nth(i); if (!(await el.getAttribute('data-live'))) await el.scrollIntoViewIfNeeded(); }
     await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
     const on = await page.$$eval('.dl-root[data-w]', (els) => els.filter((e) => e.dataset.live === 'on').length);
     check(on === m, `chat ${hrefs.indexOf(href) + 1}/${hrefs.length}: ${on}/${m} widgets live`);

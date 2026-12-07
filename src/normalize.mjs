@@ -70,6 +70,22 @@ function slimComponent(r) {
             ? [s.file_action_payload.page_range_start, s.file_action_payload.page_range_end]
             : null,
       };
+    case 'AsyncImage':
+    case 'AsyncImageGroup':
+      // Image search results. `src` is remote here; `add` embeds it (see src/images.mjs).
+      return {
+        name: r.componentName,
+        layout: s.layout || null,
+        images: (s.images || []).slice(0, 12).map((im) => ({
+          src: im.thumbnail_url || im.content_url || im.original_content_url || null,
+          // Fallbacks tried by embedImages; dropped once embedded.
+          alts: [im.content_url, im.original_content_url].filter((u) => u && u !== im.thumbnail_url),
+          alt: im.title || im.image_search_query || '',
+          page: stripTracking(im.url) || null,
+          w: im.thumbnail_size?.width || im.content_size?.width || null,
+          h: im.thumbnail_size?.height || im.content_size?.height || null,
+        })).filter((im) => im.src),
+      };
     case 'MemoryCite':
       // Never export memory contents.
       return { name: 'MemoryCite' };
@@ -117,6 +133,9 @@ function slimRefs(refs) {
   return out;
 }
 
+// Source text of every DIL message in the chat being normalized (see recoverDroppedDeclarations).
+let chatSource = '';
+
 function dilBlock(msg) {
   const md = msg.metadata;
   const dil = md.model_dil_v2;
@@ -130,7 +149,7 @@ function dilBlock(msg) {
   }
   // Declarations ChatGPT's compiler dropped over a model typo (widget renders empty there).
   const source = textOf(msg.content);
-  const { code: withData, recovered } = recoverDroppedDeclarations(dil.code, source);
+  const { code: withData, recovered } = recoverDroppedDeclarations(dil.code, source, chatSource);
   const { code } = restoreLiteralBraces(withData, source);
   return {
     type: 'dil',
@@ -196,6 +215,11 @@ export function normalizeShare(share, opts = {}) {
   const path = [];
   for (let cur = share.current_node; cur && mapping[cur]; cur = mapping[cur].parent) path.push(cur);
   path.reverse();
+  chatSource = path
+    .map((id) => mapping[id].message)
+    .filter((m) => m?.metadata?.model_dil_v2?.code)
+    .map((m) => textOf(m.content))
+    .join('\n');
 
   /** turns: [{role, id, time, model, blocks:[], activity:[]}] */
   const turns = [];

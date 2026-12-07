@@ -1,5 +1,5 @@
 import hljs from 'highlight.js';
-import katex from 'katex';
+import { texToHtml } from './tex.mjs';
 import MarkdownIt from 'markdown-it';
 import table from 'markdown-it/lib/rules_block/table.mjs';
 import linkify from 'markdown-it/lib/rules_inline/linkify.mjs';
@@ -33,12 +33,7 @@ export function renderCode(code, lang) {
 }
 
 export function renderMath(tex, display = false) {
-  return katex.renderToString(tex, {
-    displayMode: display,
-    output: 'htmlAndMathml',
-    throwOnError: false,
-    strict: 'ignore',
-  });
+  return texToHtml(tex, { display });
 }
 
 function findMathEnd(source, start, max, opening) {

@@ -1,6 +1,6 @@
 import { createContext, Fragment, h, toChildArray } from 'preact';
 import { useContext, useState } from 'preact/hooks';
-import katex from 'katex';
+import { texToHtml } from '../render/tex.mjs';
 import * as lucide from 'lucide';
 import { DilContext } from './host.js';
 
@@ -218,10 +218,19 @@ function Card({ gap, children }) {
 
 const boxOnlyProps = ['height', 'width', 'radius', 'clip', 'background', 'padding', 'minHeight', 'maxHeight', 'minWidth', 'flex', 'border', 'scrollable'];
 
+/** 'dark' | 'light' | 'surface' | undefined — drives default text ink inside a painted box. */
+function fillKind(background) {
+  if (background == null) return undefined;
+  if (surfaces[background]) return 'surface';
+  const lum = hexLuminance(background);
+  if (lum == null) return undefined;
+  return 1.05 / (lum + 0.05) >= 3 ? 'dark' : 'light';
+}
+
 function Row({ children, ...props }) {
   // Rows can carry box styling too (e.g. a clipped, rounded stacked-bar track).
   const style = boxOnlyProps.some((k) => props[k] != null) ? { ...boxStyle(props), flexDirection: 'row' } : flexStyle(props);
-  return h('div', { class: 'dl-row', 'data-boxed': style.flexDirection ? true : undefined, style }, children);
+  return h('div', { class: 'dl-row', 'data-boxed': style.flexDirection ? true : undefined, 'data-fill': style.flexDirection ? fillKind(props.background) : undefined, style }, children);
 }
 
 function Box({ children, ...props }) {
@@ -238,6 +247,7 @@ function Box({ children, ...props }) {
     'data-fixed': fixed || undefined,
     'data-percent-width': typeof props.width === 'string' && props.width.endsWith('%') ? true : undefined,
     'data-fixed-height': props.height != null || undefined,
+    'data-fill': fillKind(props.background),
     style,
   }, children);
 }
@@ -254,7 +264,7 @@ function Badge({ color, children }) {
 }
 
 function MathText({ value, block }) {
-  const html = katex.renderToString(String(value ?? ''), { displayMode: !!block, throwOnError: false });
+  const html = texToHtml(value, { display: !!block });
   return h(block ? 'div' : 'span', {
     class: block ? 'dl-math dl-math-block' : 'dl-math',
     dangerouslySetInnerHTML: { __html: html },
@@ -337,12 +347,14 @@ function svgPrimitive(tag) {
 }
 
 function Table({ columnSizing, children }) {
+  // Equal columns must not squeeze below a readable width: wide tables scroll instead.
+  const cols = Math.max(1, ...toChildArray(children).map((row) => toChildArray(row?.props?.children).length));
   return h('div', { class: 'dl-table-scroll' },
-    h('table', { class: 'dl-table', 'data-sizing': columnSizing }, h('tbody', null, children)));
+    h('table', { class: 'dl-table', 'data-sizing': columnSizing, style: { '--dl-cols': cols } }, h('tbody', null, children)));
 }
 
-function TableCell({ align, header, colSpan, width, children }) {
-  return h(header ? 'th' : 'td', { colSpan, 'data-align': align, style: { textAlign: align, width: styleLength(width) } }, children);
+function TableCell({ align, header, colSpan, width, padding, children }) {
+  return h(header ? 'th' : 'td', { colSpan, 'data-align': align, style: { textAlign: align, width: styleLength(width), padding: padding == null ? undefined : styleLength(space(padding)) } }, children);
 }
 
 function Button({ onClick, variant = 'solid', color = 'primary', size, block, disabled, uniform, children, ...props }) {
@@ -368,6 +380,7 @@ function Pressable({ onClick, children, ...props }) {
   return h('button', {
     type: 'button',
     class: 'dl-pressable',
+    'data-fill': fillKind(props.background),
     style: boxStyle({
       ...props,
       align: props.align ?? (props.size != null ? 'center' : undefined),
@@ -526,6 +539,43 @@ function hostname(url) {
   return url?.hostname.replace(/^www\./, '');
 }
 
+function imageSrc(src) {
+  return typeof src === 'string' && /^(data:image\/|https:\/\/)/.test(src) ? src : null;
+}
+
+function ratio(value) {
+  const m = /^(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)$/.exec(String(value ?? ''));
+  return m ? `${m[1]} / ${m[2]}` : undefined;
+}
+
+function Figure({ image, aspectRatio, fit, query, width }) {
+  const src = imageSrc(image?.src);
+  const page = externalUrl(image?.page);
+  // A definite width (not just max-width): inside a flex row the frame would otherwise
+  // collapse to 0px until the lazy image loads.
+  const outer = width ? { inlineSize: width, maxInlineSize: '100%', flex: 'none' } : undefined;
+  const frame = h('span', {
+    class: 'dl-image',
+    'data-fit': fit === 'contain' ? 'contain' : 'cover',
+    style: { aspectRatio: ratio(aspectRatio) ?? (image?.w && image?.h ? `${image.w} / ${image.h}` : '4 / 3'), ...(page ? null : outer) },
+  }, src
+    ? h('img', { src, alt: image.alt || query || '', loading: 'lazy', decoding: 'async' })
+    : h('span', { class: 'dl-image-missing' }, query || 'Image unavailable'));
+  return page ? externalLink(page, { class: 'dl-image-link', title: image.alt || hostname(page), style: outer }, frame) : frame;
+}
+
+function AsyncImage({ __resolutionId, aspectRatio, maxWidth, fit, query }) {
+  const result = useContext(DilContext)?.components?.[__resolutionId];
+  return h(Figure, { image: result?.images?.[0], aspectRatio, fit, query, width: maxWidth ? styleLength(maxWidth) : undefined });
+}
+
+function AsyncImageGroup({ __resolutionId, aspectRatio, layout, query }) {
+  const images = useContext(DilContext)?.components?.[__resolutionId]?.images ?? [];
+  if (!images.length) return h(Figure, { aspectRatio, query });
+  return h('div', { class: 'dl-image-group', 'data-layout': layout || 'grid', 'data-count': Math.min(images.length, 5) },
+    images.slice(0, 5).map((image, i) => h(Figure, { key: i, image, aspectRatio: layout === 'bento' ? undefined : aspectRatio, query })));
+}
+
 function Cite({ __resolutionId }) {
   const items = useContext(DilContext)?.components?.[__resolutionId]?.items ?? [];
   const first = items[0];
@@ -604,7 +654,7 @@ export const primitives = Object.assign(Object.create(null), {
   row: Row,
   box: Box,
   grid: Grid,
-  'grid-item': ({ children }) => h('div', { class: 'dl-grid-item' }, children),
+  'grid-item': ({ span, children }) => h('div', { class: 'dl-grid-item', style: span > 1 ? { gridColumn: `span ${span}` } : undefined }, children),
   spacer: () => h('span', { class: 'dl-spacer', 'aria-hidden': 'true' }),
   divider: ({ color }) => h('hr', { class: 'dl-divider', 'data-color': color }),
   blockquote: ({ children }) => h('blockquote', { class: 'dl-quote' }, children),
@@ -663,6 +713,8 @@ export const primitives = Object.assign(Object.create(null), {
   Link,
   FileCite,
   MemoryCite: () => h('span', { class: 'dl-chip dl-memory' }, 'memory'),
+  AsyncImage,
+  AsyncImageGroup,
   // Entity reference (book, person, place…): ChatGPT shows the name with a hover card; we keep the name.
   Entity: ({ value, disambig, children }) => h('span', { class: 'dl-entity', title: disambig || undefined }, value ?? children),
   // Any other model component we have never seen: show its text instead of crashing.

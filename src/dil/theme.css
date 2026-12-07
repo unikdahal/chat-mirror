@@ -1026,3 +1026,37 @@ a.dl-chip:focus-visible {
 .dl-select[data-empty] { color: var(--dl-muted); }
 .dl-select option { color: var(--dl-text); }
 .dl-entity[title] { text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: help; }
+
+/* Image search results (embedded at archive time) */
+.dl-image-link { display: block; min-inline-size: 0; color: inherit; text-decoration: none; }
+.dl-image {
+  display: block;
+  inline-size: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--dl-border);
+  background: var(--dl-surface-secondary);
+}
+.dl-image img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.dl-image[data-fit="contain"] img { object-fit: contain; }
+.dl-image-link:hover .dl-image { border-color: var(--dl-muted); }
+.dl-image-missing { display: grid; place-items: center; block-size: 100%; padding: 8px; color: var(--dl-muted); font-size: 0.8em; text-align: center; }
+.dl-image-group { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.dl-image-group[data-layout="bento"] { grid-template-columns: 2fr 1fr 1fr; grid-auto-rows: 120px; }
+.dl-image-group[data-layout="bento"] .dl-image { block-size: 100%; aspect-ratio: auto !important; }
+.dl-image-group[data-layout="bento"] > :first-child { grid-row: span 2; }
+.dl-image-group[data-layout="bento"][data-count="1"] { grid-template-columns: 1fr; grid-auto-rows: 240px; }
+.dl-image-group[data-layout="bento"][data-count="2"] { grid-template-columns: 1fr 1fr; grid-auto-rows: 200px; }
+.dl-image-group[data-layout="bento"][data-count="2"] > :first-child { grid-row: auto; }
+@media (max-width: 640px) {
+  .dl-image-group[data-layout="bento"] { grid-template-columns: 1fr 1fr; grid-auto-rows: 110px; }
+  .dl-image-group[data-layout="bento"] > :first-child { grid-column: span 2; grid-row: span 2; }
+}
+
+/* Default ink follows the box fill: a dark painted box gets light text (unless the
+   program chose a colour); light/surface boxes nested inside switch back. */
+.dl-root { --dl-muted-base: var(--dl-muted); --dl-text-base: var(--dl-text); }
+:is(.dl-box, .dl-row, .dl-pressable)[data-fill="dark"] { color: #fff; --dl-muted: rgb(255 255 255 / 0.84); --dl-text: #fff; }
+:is(.dl-box, .dl-row, .dl-pressable):is([data-fill="light"], [data-fill="surface"]) { color: var(--dl-text-base); --dl-muted: var(--dl-muted-base); --dl-text: var(--dl-text-base); }
+
+.dl-table[data-sizing="equal"] { inline-size: max(100%, calc(var(--dl-cols, 1) * 3rem)); }

@@ -119,6 +119,10 @@ function renderBlock(block, ctx) {
       }
       const n = ctx.widgets.length;
       ctx.widgets.push(program);
+      // No state and no handlers: the server markup is already the final page, so skip
+      // the fetch + hydrate entirely (cheaper, and nothing to "activate" later).
+      const interactive = /DIL\.use(?:State|Reducer|Effect|LayoutEffect|Ref)\b|"on[A-Z]\w*":|__chatgptClientDefinedWidget/.test(block.code);
+      if (!interactive) return { html: `<div class="dl-root" data-wid="${n}" data-live="on" data-static>${inner}</div>` };
       return { html: `<div class="dl-root" data-w="w/${n}.json" data-wid="${n}">${inner}</div>` };
     }
     default:
@@ -148,7 +152,17 @@ function blockMarkdown(b) {
 
 const readMinutes = (md) => Math.max(1, Math.round(String(md).split(/\s+/).length / 230));
 
-export function renderChatPage(chat, { rel = '../../' } = {}) {
+export /**
+ * Rough rendered height (desktop px) of an answer, fitted on real chats:
+ * h ≈ 0.84·visible chars + 226·diagram (±25%, vs. 30k–90k px answers).
+ */
+function estimateHeight(html) {
+  const chars = html.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/gi, ' ').length;
+  const svgs = (html.match(/class="dl-svg"/g) || []).length;
+  return Math.max(200, Math.round(0.84 * chars + 226 * svgs));
+}
+
+function renderChatPage(chat, { rel = '../../' } = {}) {
   const ctx = { widgets: [], warnings: [] };
   const toc = [];
   const markdown = {}; // turnId -> markdown (assistant answers + prompts)
@@ -181,7 +195,8 @@ export function renderChatPage(chat, { rel = '../../' } = {}) {
 <button type="button" class="cm-act" data-act="copy-md" title="Copy this answer as Markdown">${ICON.copy}<span>Copy</span></button>
 ${hasWidgets ? `<button type="button" class="cm-act" data-act="reset" title="Clear your answers, sliders and checkboxes in this answer">${ICON.reset}<span>Reset activities</span></button>` : ''}
 <span class="cm-act-meta">${minutes} min read</span></div>`;
-      return `<section class="cm-turn cm-assistant" id="${id}"><div class="cm-avatar" aria-hidden="true">${ICON.sparkle}</div><div class="cm-answer">${pre}${renderActivity(turn)}${ans}${md.trim() ? actions : ''}</div></section>`;
+      const answerHtml = `${pre}${renderActivity(turn)}${ans}${md.trim() ? actions : ''}`;
+      return `<section class="cm-turn cm-assistant" id="${id}" style="--cm-est:${estimateHeight(answerHtml)}"><div class="cm-avatar" aria-hidden="true">${ICON.sparkle}</div><div class="cm-answer">${answerHtml}</div></section>`;
     })
     .join('\n');
 
