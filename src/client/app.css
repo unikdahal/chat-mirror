@@ -1106,3 +1106,24 @@ a {
   color: var(--cm-bg);
   cursor: pointer;
 }
+
+/* locked library: title unlock */
+.cm-index-unlock {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--cm-accent) 35%, var(--cm-border));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--cm-accent) 6%, var(--cm-bg));
+}
+.cm-index-unlock[hidden] {
+  display: none;
+}
+.cm-index-unlock .cm-remember {
+  justify-self: start;
+}
+.cm-index-unlock .cm-lock-err {
+  margin: 0;
+  font-size: 13px;
+}

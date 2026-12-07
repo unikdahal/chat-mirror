@@ -25,9 +25,9 @@ export async function encryptHtml(plaintext, password) {
   return { v: 1, kdf: 'PBKDF2-SHA256', iter: KDF_ITERATIONS, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
 }
 
-export function lockScreen(vault) {
+export function lockScreen(vault, chatId = '') {
   return `<main class="cm-lockscreen">
-  <form class="cm-lock-card" data-unlock action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
+  <form class="cm-lock-card" data-unlock data-chat-id="${chatId}" action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
     <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
     <h1>This chat is locked</h1>
     <p>Enter the password to decrypt it in your browser.</p>

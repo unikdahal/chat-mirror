@@ -244,7 +244,7 @@ function addBox(repo, locked) {
 </form>`;
 }
 
-function indexPage(entries, { locked = false } = {}) {
+function indexPage(entries, { locked = false, titleVault = null } = {}) {
   const cards = entries
     .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     .map(
@@ -263,6 +263,17 @@ function indexPage(entries, { locked = false } = {}) {
     body: `<header class="cm-top"><div class="cm-top-title"><h1>Chat library</h1><div class="cm-meta">${entries.length} conversation${entries.length === 1 ? '' : 's'}</div></div><button class="cm-icon-btn" type="button" aria-label="Toggle theme" data-toggle-theme>${ICON.sun}</button><button class="cm-icon-btn" type="button" aria-label="Settings" data-open-settings>${ICON.settings}</button></header>
 <main class="cm-library">
   <section class="cm-continue" hidden></section>
+  ${
+    titleVault
+      ? `<form class="cm-index-unlock" data-index-unlock action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
+    <div class="cm-add-text"><strong>Show chat titles</strong><span>Titles are encrypted too. Enter the password once; tick “remember” and they show automatically on this device.</span></div>
+    <div class="cm-add-row"><input type="password" name="pw" required placeholder="Password" aria-label="Password" autocomplete="current-password"><button type="submit">Unlock</button></div>
+    <label class="cm-remember"><input type="checkbox" name="remember" checked> Remember on this device</label>
+    <p class="cm-lock-err" role="alert" hidden>Wrong password.</p>
+  </form>
+  <script type="application/json" id="cm-index-vault">${JSON.stringify(titleVault)}</script>`
+      : ''
+  }
   ${addBox(detectRepo(), locked)}
   <input class="cm-search" type="search" placeholder="Filter chats…" aria-label="Filter chats" data-filter>
   <div class="cm-grid">${cards || '<p class="cm-muted">No chats yet. Run <code>npm run add -- &lt;share link&gt;</code>.</p>'}</div>
@@ -380,7 +391,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     if (password) {
       // Body + widget programs are encrypted together; nothing readable ships in clear text.
       const payload = JSON.stringify({ body: page.body, widgets: page.widgets, markdown: page.markdown, chatMd: page.chatMd });
-      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen(await encryptHtml(payload, password)), bodyClass: 'cm-locked' });
+      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen(await encryptHtml(payload, password), chat.id), bodyClass: 'cm-locked' });
     } else {
       html = layout({ title: page.title, rel: '../../', body: page.body, description: `Archived conversation: ${page.title}` });
       page.widgets.forEach((w, i) => fs.writeFileSync(path.join(dir, 'w', `${i}.json`), JSON.stringify(w)));
@@ -402,11 +413,18 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
       prompts: chat.turns.filter((x) => x.role === 'user').length,
       widgets: page.widgets.length,
       locked: !!password,
+      secret: password
+        ? { title: chat.title, preview: firstLine(firstUser?.blocks.find((b) => b.type === 'markdown')?.text || '', 160), model: chat.model }
+        : null,
     });
     const gz = zlib.gzipSync(html).length;
     log(`  ✓ ${slug}  ${(html.length / 1e6).toFixed(2)} MB html (${(gz / 1e6).toFixed(2)} MB gz), ${page.widgets.length} widgets, ${Date.now() - t} ms`);
   }
-  fs.writeFileSync(path.join(out, 'index.html'), indexPage(entries, { locked: !!password }));
+  // Locked sites: titles/previews travel encrypted and are revealed client-side with the password.
+  const titleVault = password
+    ? await encryptHtml(JSON.stringify(Object.fromEntries(entries.map((e) => [e.id, e.secret]))), password)
+    : null;
+  fs.writeFileSync(path.join(out, 'index.html'), indexPage(entries, { locked: !!password, titleVault }));
   writePwa(out, entries);
   log(`Built ${entries.length} chat(s) into ${out}/ in ${Date.now() - t0} ms`);
   return entries;

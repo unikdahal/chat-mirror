@@ -226,12 +226,81 @@ async function decryptVault(vault, password) {
   return JSON.parse(await new Response(stream).text());
 }
 
+const PW_KEY = 'cm-pw:' + new URL('../', import.meta.url).pathname; // whole site
+const TITLES_KEY = 'cm-titles:' + new URL('../', import.meta.url).pathname;
+
+/* Locked library: titles/previews are encrypted; reveal them with the site password. */
+function revealTitles(map) {
+  for (const card of document.querySelectorAll('.cm-card[data-chat-id]')) {
+    const t = map[card.dataset.chatId];
+    if (!t) continue;
+    card.querySelector('.cm-card-title').textContent = t.title;
+    const pv = card.querySelector('.cm-card-preview');
+    if (pv) pv.textContent = t.preview || '';
+    card.dataset.search = `${t.title} ${t.preview || ''}`.toLowerCase();
+    const lock = card.querySelector('.cm-lock');
+    if (lock) lock.textContent = 'encrypted';
+  }
+  document.querySelector('[data-filter]')?.dispatchEvent(new Event('input'));
+}
+
+async function setupIndexVault() {
+  const vaultEl = document.getElementById('cm-index-vault');
+  if (!vaultEl) return;
+  const vault = JSON.parse(vaultEl.textContent);
+  const form = document.querySelector('[data-index-unlock]');
+  const open = async (pw, remember) => {
+    const map = await decryptVault(vault, pw);
+    if (remember) store.set(PW_KEY, pw);
+    try {
+      sessionStorage.setItem(TITLES_KEY, JSON.stringify(map)); // lets lock screens name their chat
+    } catch {}
+    revealTitles(map);
+    if (form) form.hidden = true;
+  };
+  const saved = store.get(PW_KEY);
+  if (saved) {
+    try {
+      await open(saved, false);
+    } catch {
+      store.del(PW_KEY);
+    }
+  }
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    btn.textContent = 'Unlocking…';
+    try {
+      await open(form.pw.value, form.remember.checked);
+      // refresh "Continue reading" etc. with real titles
+      const cont = document.querySelector('.cm-continue-title');
+      if (cont) {
+        const card = document.querySelector(`.cm-card[href="${document.querySelector('.cm-continue-card')?.getAttribute('href')}"] .cm-card-title`);
+        if (card) cont.textContent = card.textContent;
+      }
+    } catch {
+      form.querySelector('.cm-lock-err').hidden = false;
+    }
+    btn.disabled = false;
+    btn.textContent = 'Unlock';
+  });
+  if (form.dataset.pending && form.pw.value) form.requestSubmit();
+}
+
 function setupLock() {
   const form = document.querySelector('[data-unlock]');
   const vaultEl = document.getElementById('cm-vault');
   if (!form || !vaultEl) return false;
   const vault = JSON.parse(vaultEl.textContent);
-  const PW_KEY = 'cm-pw:' + new URL('../', import.meta.url).pathname; // whole site
+  try {
+    const known = JSON.parse(sessionStorage.getItem(TITLES_KEY) || '{}')[form.dataset.chatId];
+    if (known) {
+      form.querySelector('h1').textContent = known.title;
+      document.title = known.title;
+    }
+  } catch {}
   const open = async (pw, remember) => {
     const { body, widgets, markdown, chatMd } = await decryptVault(vault, pw);
     if (remember) store.set(PW_KEY, pw);
@@ -285,4 +354,4 @@ applyPrefs();
 setupTheme();
 setupCopy();
 setupOffline();
-if (!setupLock()) boot();
+if (!setupLock()) setupIndexVault().finally(boot);

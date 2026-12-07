@@ -29,6 +29,7 @@ const usage = () => {
 };
 
 async function cmdAdd(inputs) {
+  const chatsDir = flag('chats', 'chats');
   if (!inputs.length) {
     // Also accept links from stdin / a links file so CI can pass several at once.
     console.error('Usage: chat-mirror add <share-link | file.json> [...]');
@@ -41,7 +42,7 @@ async function cmdAdd(inputs) {
       const locked = !!process.env.CHAT_MIRROR_PASSWORD;
       const { payload, sourceUrl } = await loadConversation(input, { log: (m) => !locked && console.log(m) });
       const chat = normalizeShare(payload, { sourceUrl });
-      const { slug, file } = saveChat(chat);
+      const { slug, file } = saveChat(chat, chatsDir);
       const widgets = chat.turns.flatMap((t) => t.blocks).filter((b) => b.type === 'dil').length;
       console.log(`✓ ${locked ? 'chat' : chat.title}  →  ${file}  (${chat.turns.length} turns, ${widgets} rich blocks)`);
       if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `slug=${slug}\n`);
@@ -57,7 +58,7 @@ async function cmdBuild() {
   const out = flag('out', 'site');
   const password = flag('password', process.env.CHAT_MIRROR_PASSWORD || '');
   const { buildSite } = await import('../src/build.mjs');
-  await buildSite({ out, password });
+  await buildSite({ out, password, chatsDir: flag('chats', 'chats') });
 }
 
 function cmdServe() {

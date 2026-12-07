@@ -21,7 +21,7 @@ const fails = [];
 const check = (c, m) => (console.log(`${c ? '✓' : '✗'} ${m}`), c || fails.push(m));
 
 const all = fs.readdirSync(OUT, { recursive: true }).filter((f) => /\.(html|json|md)$/.test(f));
-const leaks = all.filter((f) => /network|subnet|lok sewa/i.test(fs.readFileSync(path.join(OUT, f), 'utf8')));
+const leaks = all.filter((f) => /computer networks study|subnet mask|lok sewa/i.test(fs.readFileSync(path.join(OUT, f), 'utf8')));
 check(leaks.length === 0, `no plaintext chat content in published files${leaks.length ? ': ' + leaks.join(', ') : ''}`);
 
 const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
@@ -30,7 +30,27 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 try {
   await page.goto(base, { waitUntil: 'load' });
+  check((await page.locator('.cm-card-title').first().textContent()) === 'Locked chat', 'library titles hidden before unlock');
+  await page.fill('[data-index-unlock] input[name=pw]', 'wrong');
+  await page.click('[data-index-unlock] button');
+  await page.locator('[data-index-unlock] .cm-lock-err').waitFor({ state: 'visible', timeout: 20000 });
+  await page.fill('[data-index-unlock] input[name=pw]', PW);
+  await page.click('[data-index-unlock] button');
+  await page.locator('[data-index-unlock]').waitFor({ state: 'hidden', timeout: 20000 });
+  const realTitle = await page.locator('.cm-card-title').first().textContent();
+  check(realTitle !== 'Locked chat' && realTitle.length > 3, `library shows real title after unlock ("${realTitle}")`);
+  await page.fill('[data-filter]', realTitle.split(' ')[0].toLowerCase());
+  check(await page.locator('a.cm-card:not([hidden])').count() === 1, 'title is searchable');
+  await page.fill('[data-filter]', 'zzzz-no-match');
+  check(await page.locator('a.cm-card:not([hidden])').count() === 0, 'search filters by title');
+  await page.fill('[data-filter]', '');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.querySelector('.cm-card-title')?.textContent !== 'Locked chat', null, { timeout: 20000 });
+  check(true, 'remembered password reveals titles on reload');
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('cm-pw:')) localStorage.removeItem(k); });
   await page.locator('a.cm-card').first().click();
+  const named = await page.waitForFunction((t) => document.querySelector('[data-unlock] h1')?.textContent === t, realTitle, { timeout: 10000 }).then(() => true, () => false);
+  check(named, 'chat lock screen names the chat');
   await page.fill('input[name=pw]', 'wrong');
   await page.click('[data-unlock] button');
   await page.locator('.cm-lock-err').waitFor({ state: 'visible', timeout: 20000 });

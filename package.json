@@ -11,8 +11,8 @@
     "add": "node bin/chat-mirror.mjs add",
     "build": "node bin/chat-mirror.mjs build",
     "serve": "node bin/chat-mirror.mjs serve",
-    "test": "node --test test/*.test.mjs && node test/e2e.mjs && node test/features.e2e.mjs && node test/notes.e2e.mjs",
-    "test:locked": "CHAT_MIRROR_PASSWORD=test-pass-123 node bin/chat-mirror.mjs build --out .cache/locked && node test/locked.e2e.mjs .cache/locked test-pass-123"
+    "test": "node --test test/*.test.mjs && rm -rf .cache/test-chats && node bin/chat-mirror.mjs add fixtures/sample-share.json --chats .cache/test-chats && node bin/chat-mirror.mjs build --chats .cache/test-chats --out .cache/test-site && node test/e2e.mjs --out .cache/test-site && node test/features.e2e.mjs --out .cache/test-site && node test/notes.e2e.mjs --out .cache/test-site",
+    "test:locked": "rm -rf .cache/locked-chats && CHAT_MIRROR_PASSWORD=test-pass-123 node bin/chat-mirror.mjs add fixtures/sample-share.json --chats .cache/locked-chats && CHAT_MIRROR_PASSWORD=test-pass-123 node bin/chat-mirror.mjs build --chats .cache/locked-chats --out .cache/locked && node test/locked.e2e.mjs .cache/locked test-pass-123"
   },
   "engines": {
     "node": ">=20"
