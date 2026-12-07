@@ -49,12 +49,23 @@ Result for the sample chat: 20 MB JSON → 0.67 MB gzipped page, first paint ≈
 
 ## Privacy
 
-GitHub Pages on a free account requires a **public** repo. Set a repository secret
-`CHAT_MIRROR_PASSWORD` and every chat page is encrypted (AES-256-GCM, PBKDF2 600k) — the
-published HTML contains only ciphertext until a reader enters the password (optionally
-remembered per device). Pages are `noindex`. The archived JSON in `chats/` is **not**
-encrypted, so with a public repo it is readable on GitHub — keep the repo private (GitHub Pro)
-or accept that trade-off.
+GitHub Pages on a free account requires a **public** repo, so everything published is encrypted
+with the repository secret `CHAT_MIRROR_PASSWORD` (AES-256-GCM, PBKDF2-SHA256 600k):
+
+- chat pages — the HTML holds only ciphertext until a reader enters the password
+  (optionally remembered per device); titles are hidden from URLs and the library
+- archives in `chats/*.json.enc`
+- links submitted through the library's **Add a chat** box (sealed before they go into a
+  public issue); links are masked in workflow logs
+
+Pages are `noindex`. Encryption is only as strong as the password: use a long passphrase.
+Change it with:
+
+```sh
+OLD_PASSWORD='old' CHAT_MIRROR_PASSWORD='new long passphrase' node bin/chat-mirror.mjs rekey
+gh secret set CHAT_MIRROR_PASSWORD      # paste the new one
+git commit -am "Rekey archives" && git push
+```
 
 ## Commands
 
@@ -64,7 +75,8 @@ npm run add -- https://chatgpt.com/share/<id>   # or a downloaded .json
 npm run build                                  # → site/   (CHAT_MIRROR_PASSWORD=… to lock)
 npm run serve                                  # http://localhost:4173
 npm test                                       # unit + offline end-to-end checks
-node bin/chat-mirror.mjs list | remove <slug>
+npm run test:locked                            # password-locked build checks
+node bin/chat-mirror.mjs list | remove <slug> | rekey
 ```
 
 ## Layout

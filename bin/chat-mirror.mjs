@@ -6,6 +6,7 @@
 //   chat-mirror serve [--port 4173] [--out site]                   preview the built site locally
 //   chat-mirror list                                               list archived chats
 //   chat-mirror remove <slug|id>                                   delete an archived chat
+//   chat-mirror rekey                                              re-encrypt archives: OLD_PASSWORD -> CHAT_MIRROR_PASSWORD
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -24,7 +25,7 @@ function flag(name, fallback) {
 }
 
 const usage = () => {
-  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 10).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 };
 
 async function cmdAdd(inputs) {
@@ -98,7 +99,23 @@ function cmdRemove(keys) {
   }
 }
 
+function cmdRekey() {
+  const next = process.env.CHAT_MIRROR_PASSWORD || '';
+  const old = process.env.OLD_PASSWORD ?? '';
+  for (const { file } of listChats()) {
+    process.env.CHAT_MIRROR_PASSWORD = old;
+    const chat = readChat(file);
+    process.env.CHAT_MIRROR_PASSWORD = next;
+    fs.rmSync(file);
+    const { file: out } = saveChat(chat);
+    console.log(`${file} -> ${out}`);
+  }
+}
+
 switch (cmd) {
+  case 'rekey':
+    cmdRekey();
+    break;
   case 'add':
     await cmdAdd(rest);
     break;
