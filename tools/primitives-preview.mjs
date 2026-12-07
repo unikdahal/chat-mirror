@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import renderToString from 'preact-render-to-string';
 import { buildDil } from '../src/dil/host.js';
 import { primitives } from '../src/dil/primitives.js';
+import '../src/dil/server-tex.mjs';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const preview = resolve(project, '.cache/preview');

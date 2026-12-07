@@ -1,6 +1,5 @@
 import { createContext, Fragment, h, toChildArray } from 'preact';
 import { useContext, useState } from 'preact/hooks';
-import { texToHtml } from '../render/tex.mjs';
 import * as lucide from 'lucide';
 import { DilContext } from './host.js';
 
@@ -287,8 +286,35 @@ function Badge({ color, children }) {
   return h('span', { class: 'dl-badge', style: { '--dl-badge-ink': themeInk(color) } }, children);
 }
 
+// TeX → HTML. The build renders every formula a widget shows into program.tex, so the
+// browser never needs KaTeX to hydrate; formulas computed from live state fall back to
+// the renderer, which the client loads on first need (see setTexLoader).
+let texRenderer = null;
+let texLoader = null;
+let texLoading = null;
+const texWaiters = new Set();
+export function setTexRenderer(fn) {
+  texRenderer = fn;
+  for (const wake of texWaiters) wake();
+  texWaiters.clear();
+}
+export function setTexLoader(load) {
+  texLoader = load;
+}
+export const texKey = (value, display) => `${display ? 'D' : 'I'}${value}`;
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
 function MathText({ value, block }) {
-  const html = texToHtml(value, { display: !!block });
+  const ctx = useContext(DilContext);
+  const [, wake] = useState(0);
+  const tex = String(value ?? '');
+  let html = ctx?.tex?.[texKey(tex, !!block)];
+  if (html == null && texRenderer) html = texRenderer(tex, { display: !!block });
+  if (html == null) {
+    texWaiters.add(() => wake((n) => n + 1));
+    if (texLoader && !texLoading) texLoading = texLoader();
+    html = `<span class="tex-fallback">${escHtml(tex)}</span>`;
+  }
   return h(block ? 'div' : 'span', {
     class: block ? 'dl-math dl-math-block' : 'dl-math',
     dangerouslySetInnerHTML: { __html: html },

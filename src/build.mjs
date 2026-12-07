@@ -15,11 +15,22 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { renderToString } from 'preact-render-to-string';
 import { buildDil } from './dil/host.js';
-import { primitives } from './dil/primitives.js';
+import { primitives, setTexRenderer, texKey } from './dil/primitives.js';
+import { texToHtml } from './render/tex.mjs';
+import { KDF, seal, siteKey } from './chunks.mjs';
+import { splitAnswer } from './split.mjs';
 import { renderMarkdown, renderCode } from './render/markdown.mjs';
 import { listChats, readChat, slugify } from './store.mjs';
-import { encryptHtml, lockScreen } from './crypto.mjs';
+import { earlyScript, lockScreen } from './crypto.mjs';
 import { extractHeadings } from './normalize.mjs';
+
+// Widget SSR records every formula it renders, so the program can ship them pre-rendered.
+let texCapture = null;
+setTexRenderer((tex, opts) => {
+  const html = texToHtml(tex, opts);
+  if (texCapture) texCapture[texKey(tex, !!opts?.display)] = html;
+  return html;
+});
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -60,7 +71,7 @@ const ICON = {
   up: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
 };
 
-function layout({ title, description = '', rel, body, bodyClass = '', extraHead = '' }) {
+function layout({ title, description = '', rel, body, bodyClass = '', extraHead = '', earlyHead = '' }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -72,6 +83,7 @@ function layout({ title, description = '', rel, body, bodyClass = '', extraHead 
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <script>try{var t=localStorage.getItem('cm-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+${earlyHead}
 <link rel="stylesheet" href="${rel}assets/katex/katex.min.css">
 <link rel="stylesheet" href="${rel}assets/app.css">
 <link rel="manifest" href="${rel}manifest.webmanifest">
@@ -111,19 +123,22 @@ function renderBlock(block, ctx) {
       });
       const program = { code: block.code, constants: block.constants, components: block.components, codeBlocks, cdw: block.cdw };
       let inner;
+      texCapture = {};
       try {
         inner = renderToString(buildDil(program, primitives));
       } catch (e) {
         ctx.warnings.push(`widget ${ctx.widgets.length}: SSR failed (${e.message}); using fallback markdown`);
         inner = `<div class="md">${renderMarkdown(block.fallbackMarkdown || '')}</div>`;
       }
+      if (Object.keys(texCapture).length) program.tex = texCapture;
+      texCapture = null;
       const n = ctx.widgets.length;
       ctx.widgets.push(program);
       // No state and no handlers: the server markup is already the final page, so skip
       // the fetch + hydrate entirely (cheaper, and nothing to "activate" later).
       const interactive = /DIL\.use(?:State|Reducer|Effect|LayoutEffect|Ref)\b|"on[A-Z]\w*":|__chatgptClientDefinedWidget/.test(block.code);
       if (!interactive) return { html: `<div class="dl-root" data-wid="${n}" data-live="on" data-static>${inner}</div>` };
-      return { html: `<div class="dl-root" data-w="w/${n}.json" data-wid="${n}">${inner}</div>` };
+      return { html: `<div class="dl-root" data-w="w/${n}.${ctx.locked ? 'bin' : 'json'}" data-wid="${n}">${inner}</div>` };
     }
     default:
       return { html: '' };
@@ -162,8 +177,9 @@ function estimateHeight(html) {
   return Math.max(200, Math.round(0.84 * chars + 226 * svgs));
 }
 
-function renderChatPage(chat, { rel = '../../' } = {}) {
-  const ctx = { widgets: [], warnings: [] };
+function renderChatPage(chat, { rel = '../../', locked = false } = {}) {
+  const ctx = { widgets: [], warnings: [], locked };
+  const answers = {}; // turn number -> answer HTML (a chunk of its own, loaded when scrolled near)
   const toc = [];
   const markdown = {}; // turnId -> markdown (assistant answers + prompts)
   const turnsHtml = chat.turns
@@ -196,7 +212,16 @@ function renderChatPage(chat, { rel = '../../' } = {}) {
 ${hasWidgets ? `<button type="button" class="cm-act" data-act="reset" title="Clear your answers, sliders and checkboxes in this answer">${ICON.reset}<span>Reset activities</span></button>` : ''}
 <span class="cm-act-meta">${minutes} min read</span></div>`;
       const answerHtml = `${pre}${renderActivity(turn)}${ans}${md.trim() ? actions : ''}`;
-      return `<section class="cm-turn cm-assistant" id="${id}" style="--cm-est:${estimateHeight(answerHtml)}"><div class="cm-avatar" aria-hidden="true">${ICON.sparkle}</div><div class="cm-answer">${answerHtml}</div></section>`;
+      const est = estimateHeight(answerHtml);
+      // The first answer's first screens ship inside the page itself (no extra request or
+      // decrypt before text shows); its remainder is a chunk appended right after.
+      const split = !Object.keys(answers).length && splitAnswer(answerHtml);
+      if (split) {
+        answers[`${i + 1}-rest`] = JSON.stringify({ widget: split.widgetTail, tail: split.tail });
+        return `<section class="cm-turn cm-assistant" id="${id}" data-chunk="t/${i + 1}-rest" style="--cm-est:${est}"><div class="cm-avatar" aria-hidden="true">${ICON.sparkle}</div><div class="cm-answer" data-partial>${split.head}</div></section>`;
+      }
+      answers[i + 1] = answerHtml;
+      return `<section class="cm-turn cm-assistant" id="${id}" data-chunk="t/${i + 1}" style="--cm-est:${est}"><div class="cm-avatar" aria-hidden="true">${ICON.sparkle}</div><div class="cm-answer" data-pending></div></section>`;
     })
     .join('\n');
 
@@ -226,7 +251,7 @@ ${hasWidgets ? `<button type="button" class="cm-act" data-act="reset" title="Cle
 </header>
 <div class="cm-shell">
   ${tocHtml}
-  <main class="cm-thread" data-chat="${esc(chat.id)}" data-title="${esc(chat.title)}" data-turns="${chat.turns.length}">
+  <main class="cm-thread" data-chat="${esc(chat.id)}" data-title="${esc(chat.title)}" data-turns="${chat.turns.length}" data-widgets="${ctx.widgets.length}">
 ${turnsHtml}
     <footer class="cm-foot">Exported ${esc(fmtDate(Date.parse(chat.exportedAt) / 1000))} · static mirror · interactive widgets run locally in your browser</footer>
   </main>
@@ -236,7 +261,7 @@ ${turnsHtml}
     `# ${chat.title}\n\n` +
     chat.turns.map((t, i) => `## ${t.role === 'user' ? 'You' : 'Assistant'}\n\n${markdown[`t${i + 1}`] || ''}`).join('\n\n---\n\n') +
     '\n';
-  return { body, widgets: ctx.widgets, warnings: ctx.warnings, title: chat.title, markdown, chatMd };
+  return { body, answers, widgets: ctx.widgets, warnings: ctx.warnings, title: chat.title, markdown, chatMd };
 }
 
 /** owner/repo for the "Add chat" box: from Actions env, or the local git remote. */
@@ -276,12 +301,13 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     title: 'Chat library',
     rel: '',
     bodyClass: 'cm-index',
+    extraHead: titleVault ? '<link rel="preload" href="titles.bin" as="fetch" crossorigin="anonymous">' : '',
     body: `<header class="cm-top"><div class="cm-top-title"><h1>Chat library</h1><div class="cm-meta">${entries.length} conversation${entries.length === 1 ? '' : 's'}</div></div><button class="cm-icon-btn" type="button" aria-label="Toggle theme" data-toggle-theme>${ICON.sun}</button><button class="cm-icon-btn" type="button" aria-label="Settings" data-open-settings>${ICON.settings}</button></header>
 <main class="cm-library">
   <section class="cm-continue" hidden></section>
   ${
     titleVault
-      ? `<form class="cm-index-unlock" data-index-unlock action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
+      ? `<form class="cm-index-unlock" data-index-unlock hidden action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
     <div class="cm-add-text"><strong>Show chat titles</strong><span>Titles are encrypted too. Enter the password once; tick “remember” and they show automatically on this device.</span></div>
     <div class="cm-add-row"><input type="password" name="pw" required placeholder="Password" aria-label="Password" autocomplete="current-password"><button type="submit">Unlock</button></div>
     <label class="cm-remember"><input type="checkbox" name="remember" checked> Remember on this device</label>
@@ -333,12 +359,16 @@ async function bundleClient(outDir, { minify = true, widgetCodes = [] } = {}) {
   const icons = await iconSubsetPlugin(widgetCodes);
   await esbuild.build({
     plugins: [icons.plugin],
-    entryPoints: [path.join(ROOT, 'src/client/main.js')],
+    entryPoints: { app: path.join(ROOT, 'src/client/main.js') },
     bundle: true,
     format: 'esm',
+    // KaTeX (most of the bundle) becomes a lazy chunk: widgets ship formulas pre-rendered.
+    splitting: true,
+    chunkNames: 'chunks/[name]-[hash]',
     minify,
     target: ['es2020'],
-    outfile: path.join(outDir, 'assets/app.js'),
+    outdir: path.join(outDir, 'assets'),
+    metafile: true,
     legalComments: 'none',
     logLevel: 'warning',
   });
@@ -400,19 +430,33 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
   const entries = [];
   for (const { slug, chat } of chats) {
     const t = Date.now();
-    const page = renderChatPage(chat);
+    const page = renderChatPage(chat, { locked: !!password });
     const dir = path.join(out, 'c', slug);
     fs.mkdirSync(path.join(dir, 'w'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 't'), { recursive: true });
+    // Each piece is its own file: the page shows the first answer without downloading
+    // (or decrypting, or laying out) the other 20 answers and their widgets.
+    const key = password && siteKey(password);
+    const put = (name, ext, text) =>
+      fs.writeFileSync(path.join(dir, `${name}.${password ? 'bin' : ext}`), password ? seal(text, key, `${slug}/${name}`) : text);
+    for (const [n, answer] of Object.entries(page.answers)) put(`t/${n}`, n.endsWith('-rest') ? 'json' : 'html', answer);
+    page.widgets.forEach((w, i) => put(`w/${i}`, 'json', JSON.stringify(w)));
+    put('md', 'json', JSON.stringify(page.markdown));
+    put('chat', 'md', page.chatMd);
+    // Start fetching the first answer while the app script loads.
+    // (Object key order puts integer keys first, so sort: "2-rest" comes before "4".)
+    const first = Object.keys(page.answers).sort((a, b) => parseInt(a) - parseInt(b))[0];
+    const ext = password ? 'bin' : first?.endsWith('-rest') ? 'json' : 'html';
+    const preload = [password && 'frame.bin', first && `t/${first}.${ext}`]
+      .filter(Boolean)
+      .map((u) => `<link rel="preload" href="${u}" as="fetch" crossorigin="anonymous">`)
+      .join('\n');
     let html;
     if (password) {
-      // Body + widget programs are encrypted together; nothing readable ships in clear text.
-      const payload = JSON.stringify({ body: page.body, widgets: page.widgets, markdown: page.markdown, chatMd: page.chatMd });
-      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen(await encryptHtml(payload, password), chat.id), bodyClass: 'cm-locked' });
+      put('frame', 'json', JSON.stringify({ body: page.body, title: page.title }));
+      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen({ ...KDF, slug }, chat.id), bodyClass: 'cm-locked', extraHead: preload, earlyHead: earlyScript({ ...KDF, slug }, '../../') });
     } else {
-      html = layout({ title: page.title, rel: '../../', body: page.body, description: `Archived conversation: ${page.title}` });
-      page.widgets.forEach((w, i) => fs.writeFileSync(path.join(dir, 'w', `${i}.json`), JSON.stringify(w)));
-      fs.writeFileSync(path.join(dir, 'md.json'), JSON.stringify(page.markdown));
-      fs.writeFileSync(path.join(dir, 'chat.md'), page.chatMd);
+      html = layout({ title: page.title, rel: '../../', body: page.body, description: `Archived conversation: ${page.title}`, extraHead: preload });
     }
     fs.writeFileSync(path.join(dir, 'index.html'), html);
     for (const w of page.warnings) log(`  ! ${slug}: ${w}`);
@@ -435,12 +479,15 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
         : null,
     });
     const gz = zlib.gzipSync(html).length;
-    log(`  ✓ ${slug}  ${(html.length / 1e6).toFixed(2)} MB html (${(gz / 1e6).toFixed(2)} MB gz), ${page.widgets.length} widgets, ${Date.now() - t} ms`);
+    const largest = Math.max(...Object.values(page.answers).map((a) => a.length), 0);
+    log(`  ✓ ${slug}  ${(html.length / 1e3).toFixed(1)} kB shell (${(gz / 1e3).toFixed(1)} kB gz), largest answer ${(largest / 1e6).toFixed(2)} MB, ${page.widgets.length} widgets, ${Date.now() - t} ms`);
   }
   // Locked sites: titles/previews travel encrypted and are revealed client-side with the password.
-  const titleVault = password
-    ? await encryptHtml(JSON.stringify(Object.fromEntries(entries.map((e) => [e.id, e.secret]))), password)
-    : null;
+  let titleVault = null;
+  if (password) {
+    fs.writeFileSync(path.join(out, 'titles.bin'), seal(JSON.stringify(Object.fromEntries(entries.map((e) => [e.id, e.secret]))), siteKey(password), 'titles'));
+    titleVault = { ...KDF, chunk: 'titles.bin', aad: 'titles' };
+  }
   fs.writeFileSync(path.join(out, 'index.html'), indexPage(entries, { locked: !!password, titleVault }));
   writePwa(out, entries);
   log(`Built ${entries.length} chat(s) into ${out}/ in ${Date.now() - t0} ms`);

@@ -49,7 +49,7 @@ jobs:
         # public log before ::add-mask:: could hide them.
         run: |
           links="$(jq -r '[.inputs.links // "", .issue.title // "", .issue.body // ""] | join("\n")' "$GITHUB_EVENT_PATH" \
-            | grep -oiE 'https?://(chatgpt\.com|chat\.openai\.com)/share/(e/)?[0-9a-f-]{36}|cmlink1\.[A-Za-z0-9_.-]+' | sort -u | tr '\n' ' ' || true)"
+            | grep -oiE 'https?://(chatgpt\.com|chat\.openai\.com)/share/(e/)?[0-9a-f-]{36}|cmlink[12]\.[A-Za-z0-9_.-]+' | sort -u | tr '\n' ' ' || true)"
           # Share links are capabilities: keep them out of public logs.
           for l in $links; do echo "::add-mask::$l"; done
           echo "links=$links" >> "$GITHUB_OUTPUT"

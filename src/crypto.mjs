@@ -25,17 +25,45 @@ export async function encryptHtml(plaintext, password) {
   return { v: 1, kdf: 'PBKDF2-SHA256', iter: KDF_ITERATIONS, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
 }
 
-export function lockScreen(vault, chatId = '') {
+// Runs inline at the top of <head> (before the stylesheets, which would block it), so a
+// reader whose key is remembered sees the chat without waiting for app.js: remembered key
+// (IndexedDB, same slot as client/vault.js) → decrypt the frame → swap the body in → then
+// start the preloaded answer chunks. app.js adopts the key and chunk promises via
+// window.__cmEarly. Anything unusual (no key, session-only key from an old session, wrong
+// key) → null, and app.js does the full path.
+export function earlyScript(meta, rel) {
+  return `<script>window.__cmEarly=(async()=>{try{
+const m=${JSON.stringify({ slug: meta.slug, salt: meta.salt, iter: meta.iter })};
+const root=new URL(${JSON.stringify(rel)},location.href).pathname;
+const db=await new Promise((ok,no)=>{const r=indexedDB.open('chat-mirror',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const e=await new Promise((ok,no)=>{const r=db.transaction('keys').objectStore('keys').get(root+'|'+m.salt+'|'+m.iter);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+db.close();
+if(!e||!e.key||(e.session&&!sessionStorage.getItem('cm-session')))return null;
+performance.mark('cm:key');
+const te=new TextEncoder();
+const open=(n)=>fetch(n+'.bin',{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+const f=JSON.parse(await open('frame'));
+if(document.readyState==='loading')await new Promise((r)=>document.addEventListener('readystatechange',r,{once:true}));
+performance.mark('cm:frame');
+document.body.classList.remove('cm-locked');document.body.innerHTML=f.body;document.title=f.title;
+const warm={};
+for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.bin$/,'');(warm[n]=open(n)).catch(()=>{})}
+return{key:e.key,slug:m.slug,warm}}catch(x){return null}})();</script>`.replace(/\n/g, '');
+}
+
+export function lockScreen(meta, chatId = '') {
+  // The form stays hidden while the app checks for a remembered key (usually: open at once).
   return `<main class="cm-lockscreen">
-  <form class="cm-lock-card" data-unlock data-chat-id="${chatId}" action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
+  <p class="cm-unlocking" data-unlocking>Opening…</p>
+  <form class="cm-lock-card" data-unlock data-chat-id="${chatId}" hidden action="javascript:void 0" onsubmit="event.preventDefault();this.dataset.pending=1">
     <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
     <h1>This chat is locked</h1>
     <p>Enter the password to decrypt it in your browser.</p>
     <input type="password" name="pw" autocomplete="current-password" placeholder="Password" required autofocus>
-    <label class="cm-remember"><input type="checkbox" name="remember"> Remember on this device</label>
+    <label class="cm-remember"><input type="checkbox" name="remember" checked> Remember on this device</label>
     <button type="submit">Unlock</button>
     <p class="cm-lock-err" role="alert" hidden>Wrong password.</p>
   </form>
 </main>
-<script type="application/json" id="cm-vault">${JSON.stringify(vault)}</script>`;
+<script type="application/json" id="cm-vault">${JSON.stringify(meta)}</script>`;
 }

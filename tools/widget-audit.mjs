@@ -3,6 +3,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { loadAllAnswers } from './load-all.mjs';
 
 const args = process.argv.slice(2);
 const measureOnly = args.includes('--measure-only');
@@ -316,6 +317,7 @@ for (const { name, width, height, ...options } of modes) {
       const page = await context.newPage();
       const response = await page.goto(url, { waitUntil: 'load' });
       if (!response?.ok()) throw new Error(`Cannot open ${url} (HTTP ${response?.status()})`);
+      await loadAllAnswers(page);
       const widgets = await page.locator(roots).all();
       if (!widgets.length) throw new Error(`No widgets found at ${url}`);
       const folder = path.join(out, name);

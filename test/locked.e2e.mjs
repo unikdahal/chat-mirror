@@ -5,6 +5,20 @@ import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
+// Answers load lazily as they near the viewport: walk down the page until every one is in.
+async function loadAllAnswers(page) {
+  for (let i = 0; i < 200; i++) {
+    const left = await page.evaluate(() => {
+      const t = document.querySelector('.cm-turn[data-chunk]:has(> .cm-answer:is([data-pending], [data-partial]))');
+      t?.scrollIntoView();
+      return !!t;
+    });
+    if (!left) break;
+    await page.waitForTimeout(100);
+  }
+  await page.evaluate(() => scrollTo(0, 0));
+}
+
 const OUT = path.resolve(process.argv[2] || '.cache/locked');
 const PW = process.argv[3] || process.env.CHAT_MIRROR_PASSWORD || 'test-pass-123';
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
@@ -47,7 +61,13 @@ try {
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelector('.cm-card-title')?.textContent !== 'Locked chat', null, { timeout: 20000 });
   check(true, 'remembered password reveals titles on reload');
-  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('cm-pw:')) localStorage.removeItem(k); });
+  // Forget the remembered key (kept as a non-extractable CryptoKey in IndexedDB).
+  const forget = () =>
+    page.evaluate(async () => {
+      for (const k of Object.keys(localStorage)) if (k.startsWith('cm-pw:')) localStorage.removeItem(k);
+      await new Promise((r) => { const q = indexedDB.deleteDatabase('chat-mirror'); q.onsuccess = q.onerror = q.onblocked = r; });
+    });
+  await forget();
   await page.locator('a.cm-card').first().click();
   const named = await page.waitForFunction((t) => document.querySelector('[data-unlock] h1')?.textContent === t, realTitle, { timeout: 10000 }).then(() => true, () => false);
   check(named, 'chat lock screen names the chat');
@@ -60,6 +80,7 @@ try {
   await page.click('[data-unlock] button');
   await page.locator('.cm-thread').waitFor({ timeout: 30000 });
   check((await page.locator('.cm-turn').count()) > 0, 'unlocked chat renders');
+  await loadAllAnswers(page);
   const n = await page.locator('.dl-root[data-w]').count();
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < n; i++) { const el = page.locator('.dl-root[data-w]').nth(i); if (!(await el.getAttribute('data-live'))) await el.scrollIntoViewIfNeeded(); }
   await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
@@ -74,12 +95,24 @@ try {
   for (const href of hrefs.slice(1)) {
     await page.goto(base + href, { waitUntil: 'load' });
     await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+    await loadAllAnswers(page);
     const m = await page.locator('.dl-root[data-w]').count();
     for (let pass = 0; pass < 3; pass++) for (let i = 0; i < m; i++) { const el = page.locator('.dl-root[data-w]').nth(i); if (!(await el.getAttribute('data-live'))) await el.scrollIntoViewIfNeeded(); }
     await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
     const on = await page.$$eval('.dl-root[data-w]', (els) => els.filter((e) => e.dataset.live === 'on').length);
     check(on === m, `chat ${hrefs.indexOf(href) + 1}/${hrefs.length}: ${on}/${m} widgets live`);
   }
+  // A password remembered by the previous format (localStorage) still opens the chat,
+  // and is replaced by a key (the password itself is not kept).
+  await page.goto(base + hrefs[0], { waitUntil: 'load' });
+  await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+  await forget();
+  await page.evaluate((pw) => localStorage.setItem('cm-pw:/', JSON.stringify(pw)), PW);
+  await page.reload({ waitUntil: 'load' });
+  const migrated = await page.locator('.cm-thread').waitFor({ timeout: 30000 }).then(() => true, () => false);
+  check(migrated && (await page.evaluate(() => localStorage.getItem('cm-pw:/'))) === null, 'legacy remembered password migrates to a key');
+  await page.reload({ waitUntil: 'load' });
+  check(await page.locator('.cm-thread').waitFor({ timeout: 30000 }).then(() => true, () => false), 'migrated key auto-unlocks');
   check(errors.length === 0, `no page errors ${errors.slice(0, 3).join(' | ')}`);
 } finally {
   await browser.close();

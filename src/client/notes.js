@@ -1,3 +1,4 @@
+import { ensureTurn, isLoaded } from './turns.js';
 const colors = ['yellow', 'green', 'blue', 'pink'];
 const headingSelector = 'h1,h2,h3,.dl-title';
 const initialized = new WeakSet();
@@ -636,6 +637,11 @@ export function setupNotes(chatId) {
   function jumpTo(entry, edit = false) {
     closePanel();
     const turn = turns.get(entry.turnId)?.turn;
+    if (turn && !isLoaded(turn)) {
+      // Highlight in an answer that has not loaded yet: load it, then jump.
+      ensureTurn(turn).then(() => jumpTo(entry, edit)).catch(() => {});
+      return;
+    }
     if (!turn || !anchors.has(entry.id)) {
       if (edit) showEditor(entry.id, true);
       return;
@@ -736,9 +742,21 @@ export function setupNotes(chatId) {
       queuePosition();
     }, 75);
   });
-  for (const widget of thread.querySelectorAll('.dl-root')) {
-    widgetObserver.observe(widget, { childList: true, characterData: true, subtree: true });
-  }
+  // Widgets re-render on activation: re-anchor highlights in them (only where there are any).
+  const watchWidgets = (turn) => {
+    if (![...entries.values()].some((entry) => entry.turnId === turn.id)) return;
+    for (const widget of turn.querySelectorAll('.dl-root')) {
+      widgetObserver.observe(widget, { childList: true, characterData: true, subtree: true });
+    }
+  };
+  thread.querySelectorAll('.cm-turn[id]').forEach(watchWidgets);
+  // Answers arrive later (loaded when scrolled near): paint their highlights then.
+  thread.addEventListener('cm:turn', (e) => {
+    const turn = e.detail.turn;
+    watchWidgets(turn);
+    refreshTurn(turn.id);
+    updatePanel();
+  });
   for (const turnId of new Set([...entries.values()].map((entry) => entry.turnId))) refreshTurn(turnId);
   updatePanel();
 }

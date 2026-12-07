@@ -7,6 +7,7 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { siteKey } from './chunks.mjs';
 
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -14,9 +15,18 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /** Decrypt a `cmlink1.<salt>.<iv>.<ct>` token produced by the library's Add box. */
 export function unsealLink(token, password = process.env.CHAT_MIRROR_PASSWORD || '') {
-  const [, salt, iv, ct] = token.split('.');
   if (!password) throw new Error('Sealed link needs CHAT_MIRROR_PASSWORD');
   const b = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  if (token.startsWith('cmlink2.')) {
+    // Sealed in the browser with the site key (see src/chunks.mjs).
+    const [, iv, ct] = token.split('.');
+    const raw = b(ct);
+    const d = crypto.createDecipheriv('aes-256-gcm', siteKey(password), b(iv));
+    d.setAAD(Buffer.from('link'));
+    d.setAuthTag(raw.subarray(raw.length - 16));
+    return Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]).toString('utf8');
+  }
+  const [, salt, iv, ct] = token.split('.');
   const key = crypto.pbkdf2Sync(password, b(salt), 600000, 32, 'sha256');
   const raw = b(ct);
   const d = crypto.createDecipheriv('aes-256-gcm', key, b(iv));
@@ -110,7 +120,7 @@ export async function loadConversation(input, { log = () => {}, browserFallback 
     const sourceUrl = payload.is_public && payload.conversation_id ? shareUrl(payload.conversation_id) : null;
     return { payload, sourceUrl };
   }
-  if (/^cmlink1\./.test(input)) input = unsealLink(input);
+  if (/^cmlink[12]\./.test(input)) input = unsealLink(input);
   const id = parseShareId(input);
   if (!id) throw new FetchError(`Not a share link or id: ${input}`);
   log(`Fetching ${apiUrl(id)}`);

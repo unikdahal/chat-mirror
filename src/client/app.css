@@ -165,6 +165,9 @@ a {
 .cm-toc ol ol {
   margin: 2px 0 8px 10px;
   border-left: 1px solid var(--cm-border);
+  /* Long chats list hundreds of headings: lay out only the ones scrolled into view. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 .cm-toc a {
   display: block;
@@ -219,6 +222,21 @@ a {
 @media (max-width: 640px) {
   .cm-turn { contain-intrinsic-size: auto calc(var(--cm-est, 1200) * 1.22px); }
 }
+/* An answer not loaded yet holds its estimated height, so scrolling and jumps stay put. */
+.cm-answer[data-pending] {
+  min-block-size: calc(var(--cm-est, 1200) * 1px);
+  background: repeating-linear-gradient(transparent 0 28px, var(--cm-skeleton, rgb(127 127 127 / 0.08)) 28px 40px, transparent 40px 64px);
+  border-radius: 8px;
+}
+@media (max-width: 640px) {
+  .cm-answer[data-pending] { min-block-size: calc(var(--cm-est, 1200) * 1.22px); }
+}
+/* First screens shown, rest arriving: keep the full height so the scrollbar holds still. */
+.cm-answer[data-partial] { min-block-size: calc(var(--cm-est, 1200) * 1px); }
+@media (max-width: 640px) {
+  .cm-answer[data-partial] { min-block-size: calc(var(--cm-est, 1200) * 1.22px); }
+}
+.cm-unlocking { color: var(--cm-muted, #6b7280); text-align: center; margin-top: 30vh; }
 .cm-user {
   display: flex;
   justify-content: flex-end;
@@ -1143,3 +1161,19 @@ a {
   transition: opacity 0.18s, transform 0.18s;
 }
 .cm-flash.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+/* A long answer is mostly one widget tens of thousands of px tall: let the browser skip
+   style/layout/paint for its sections until they come near the screen (the turn-level
+   rule only helps when the whole answer is off screen). */
+.cm-answer > .dl-root > *,
+.cm-answer > .dl-root > :only-child > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
+.cm-answer > .dl-root > :only-child:has(> *) {
+  content-visibility: visible;
+}
+@media print {
+  .cm-answer > .dl-root > *,
+  .cm-answer > .dl-root > :only-child > * { content-visibility: visible; }
+}

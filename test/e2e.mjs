@@ -6,6 +6,20 @@ import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
+// Answers load lazily as they near the viewport: walk down the page until every one is in.
+async function loadAllAnswers(page) {
+  for (let i = 0; i < 200; i++) {
+    const left = await page.evaluate(() => {
+      const t = document.querySelector('.cm-turn[data-chunk]:has(> .cm-answer:is([data-pending], [data-partial]))');
+      t?.scrollIntoView();
+      return !!t;
+    });
+    if (!left) break;
+    await page.waitForTimeout(100);
+  }
+  await page.evaluate(() => scrollTo(0, 0));
+}
+
 const args = process.argv.slice(2);
 const opt = (n, d) => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : d);
 const OUT = path.resolve(opt('out', 'site'));
@@ -66,6 +80,7 @@ try {
       await page.screenshot({ path: path.join(SHOTS, `${scheme}-${vp.name}-top.png`) });
 
       // Activate every widget by scrolling it into view.
+      await loadAllAnswers(page);
       const n = await page.locator('.dl-root[data-w]').count();
       // Several passes: content-visibility estimates resolve while scrolling and can push a
       // widget back out of view before its observer fires.

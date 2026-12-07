@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { loadAllAnswers } from './load-all.mjs';
 
 const OUT = path.resolve(process.argv[2] || 'site');
 const MAX = Number(process.argv[3] || 60);
@@ -32,6 +33,7 @@ try {
   for (const href of hrefs) {
     await page.goto(base + href, { waitUntil: 'load' });
     await page.evaluate(() => localStorage.clear());
+    await loadAllAnswers(page);
     const n = await page.locator('.dl-root[data-w]').count();
     for (let w = 0; w < n; w++) {
       const root = page.locator('.dl-root[data-w]').nth(w);

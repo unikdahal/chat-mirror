@@ -38,7 +38,8 @@ try {
   // search
   await page.keyboard.press('/');
   await page.locator('.cm-palette-input').fill('subnet mask');
-  await page.waitForTimeout(150);
+  // (Answers load lazily: the first search brings them all in.)
+  await page.waitForSelector('.cm-palette-item', { timeout: 15000 }).catch(() => {});
   const n = await page.locator('.cm-palette-item').count();
   check(n > 0, `search finds results (${n})`);
   await page.screenshot({ path: path.join(SHOTS, 'search.png') });

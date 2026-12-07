@@ -1,4 +1,6 @@
 // Reader features layered on top of the server-rendered chat page.
+import { site, chunk, ensureAll, ensureThrough } from './turns.js';
+import { sealWithKey } from './vault.js';
 const ls = {
   get(k, d) {
     try {
@@ -85,6 +87,7 @@ export function setupSearch() {
     return frag;
   };
   const renderList = () => {
+    if (!index) return; // still loading answers; open() renders when ready
     const q = input.value.trim().toLowerCase();
     if (!q) {
       results = index.filter((x) => x.heading || x.isUser).slice(0, 80);
@@ -126,13 +129,19 @@ export function setupSearch() {
     r.n.scrollIntoView({ block: 'center' });
     flash(r.n);
   };
-  const open = () => {
-    if (!index) index = build();
+  thread.addEventListener('cm:turn', () => (index = null));
+  const open = async () => {
     backdrop.hidden = false;
     document.body.classList.add('cm-noscroll');
     input.value = '';
-    renderList();
     input.focus();
+    if (!index && document.querySelector('.cm-answer:is([data-pending], [data-partial])')) {
+      // Search covers the whole chat: bring in the answers not loaded yet.
+      list.replaceChildren(el('li', { class: 'cm-palette-empty' }, 'Loading all answers…'));
+      await ensureAll().catch(() => {});
+    }
+    if (!index) index = build();
+    renderList();
   };
   const close = () => {
     backdrop.hidden = true;
@@ -194,6 +203,7 @@ export function setupProgress(chatId) {
       const pos = { y: Math.round(scrollY), h: document.documentElement.scrollHeight, t: Date.now() };
       if (anchor) {
         pos.section = anchor.id;
+        pos.turn = anchor.h.closest('.cm-turn')?.id;
         pos.label = anchor.h.textContent.replace(/\s+/g, ' ').trim().slice(0, 80);
         pos.dy = Math.round(80 - anchor.h.getBoundingClientRect().top);
       }
@@ -233,7 +243,10 @@ export function setupProgress(chatId) {
         'button',
         {
           type: 'button',
-          onclick: () => {
+          onclick: async () => {
+            const turn = saved.turn && document.getElementById(saved.turn);
+            if (turn) await ensureThrough(turn).catch(() => {});
+            else if (saved.section) await ensureAll().catch(() => {});
             const h = saved.section && findSection(saved.section);
             if (h) {
               h.scrollIntoView({ block: 'start' });
@@ -265,13 +278,25 @@ export function setupOffline() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   const swUrl = new URL('../sw.js', import.meta.url);
   navigator.serviceWorker.register(swUrl, { scope: new URL('../', import.meta.url).pathname }).catch(() => {});
+}
+
+/** After a chat opens: pre-cache all of its chunks, so it all works offline after one visit. */
+export function precacheChat() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   const main = document.querySelector('[data-chat]');
   if (!main) return;
-  // Pre-cache this chat's widget programs in the background so the whole chat
-  // works offline after one visit, not only the widgets you scrolled past.
-  const urls = [location.href.split('#')[0], ...[...document.querySelectorAll('.dl-root[data-w]')].map((n) => new URL(n.dataset.w, location.href).href)];
+  const bin = site.locked;
+  const names = [
+    ...[...document.querySelectorAll('.cm-turn[data-chunk]')].map((t) => `${t.dataset.chunk}.${bin ? 'bin' : t.dataset.chunk.endsWith('-rest') ? 'json' : 'html'}`),
+    ...Array.from({ length: Number(main.dataset.widgets) || 0 }, (_, i) => `w/${i}.${bin ? 'bin' : 'json'}`),
+    bin ? 'md.bin' : 'md.json',
+    bin ? 'chat.bin' : 'chat.md',
+    ...(bin ? ['frame.bin'] : []),
+  ];
+  const urls = [location.href.split('#')[0], ...names.map((n) => new URL(n, location.href).href)];
   const send = () => navigator.serviceWorker.controller?.postMessage({ type: 'precache', urls });
-  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 2000));
+  // Wait a little: the answers being read come first on a slow link.
+  const idle = (f) => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(f) : f()), 4000);
   navigator.serviceWorker.ready.then(() => idle(() => (navigator.serviceWorker.controller ? send() : navigator.serviceWorker.addEventListener('controllerchange', send, { once: true }))));
 }
 
@@ -281,9 +306,7 @@ export const memory = { markdown: null, chatMd: null };
 
 async function getMarkdown() {
   if (memory.markdown) return memory.markdown;
-  const r = await fetch('md.json');
-  if (!r.ok) throw new Error('md.json ' + r.status);
-  memory.markdown = await r.json();
+  memory.markdown = JSON.parse(await chunk('md', 'json'));
   return memory.markdown;
 }
 
@@ -348,7 +371,9 @@ export function setupHeadings(chatId) {
       )
     );
   };
-  const toggle = (h) => {
+  const toggle = async (h) => {
+    // Section ids count same-named headings from the top: load the answers above first.
+    await ensureThrough(h.closest('.cm-turn')).catch(() => {});
     const id = sectionId(h);
     if (!id) return;
     if (isMarked(id)) marks = marks.filter((m) => m.id !== id);
@@ -360,7 +385,11 @@ export function setupHeadings(chatId) {
   };
   const goSection = (id, smooth) => {
     const h = findSection(id);
-    if (!h) return false;
+    if (!h) {
+      // Section in an answer that has not loaded yet (numbering counts every answer).
+      if (document.querySelector('.cm-answer:is([data-pending], [data-partial])')) ensureAll().then(() => findSection(id) && goSection(id, smooth));
+      return false;
+    }
     h.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
     history.replaceState(null, '', '#' + id);
     flash(h);
@@ -395,14 +424,29 @@ export function setupHeadings(chatId) {
   });
   thread.addEventListener('mouseleave', (e) => !bar.contains(e.relatedTarget) && (bar.hidden = true));
   bar.addEventListener('mouseleave', (e) => !thread.contains(e.relatedTarget) && (bar.hidden = true));
-  addEventListener('scroll', () => !bar.matches(':hover') && (bar.hidden = true), { passive: true });
-  linkBtn.addEventListener('click', () => {
+  // (Content loading above shifts the page by scroll anchoring: follow the heading if the
+  // pointer is still on it, otherwise get out of the way.)
+  // (:hover is stale during the scroll event, so look under the last pointer position.)
+  const ptr = { x: -1, y: -1 };
+  addEventListener('pointermove', (e) => Object.assign(ptr, { x: e.clientX, y: e.clientY }), { passive: true });
+  addEventListener(
+    'scroll',
+    () => {
+      if (bar.hidden || bar.matches(':hover')) return;
+      const under = ptr.x >= 0 && document.elementFromPoint(ptr.x, ptr.y);
+      if (cur && under && cur.contains(under)) tools.show(cur);
+      else bar.hidden = true;
+    },
+    { passive: true }
+  );
+  linkBtn.addEventListener('click', async () => {
+    if (cur) await ensureThrough(cur.closest('.cm-turn')).catch(() => {});
     const id = cur && sectionId(cur);
     if (!id) return;
     history.replaceState(null, '', '#' + id);
     navigator.clipboard?.writeText(location.href).then(() => toast('Link to section copied'));
   });
-  bmBtn.addEventListener('click', () => cur && toast(toggle(cur) ? 'Bookmarked' : 'Bookmark removed'));
+  bmBtn.addEventListener('click', async () => cur && toast((await toggle(cur)) ? 'Bookmarked' : 'Bookmark removed'));
   document.addEventListener('click', (e) => {
     const a = e.target.closest('[data-section]');
     if (a) {
@@ -432,7 +476,7 @@ export function setupHeadings(chatId) {
     },
     bookmarkCurrent() {
       const h = currentHeading(liveHeadings());
-      if (h) toast(toggle(h) ? 'Bookmarked' : 'Bookmark removed');
+      if (h) toggle(h).then((on) => toast(on ? 'Bookmarked' : 'Bookmark removed'));
     },
   };
 }
@@ -533,10 +577,11 @@ export function setupSettings() {
     const what = act.dataset.do;
     if (what === 'md') {
       const main = document.querySelector('[data-chat]');
-      const text = memory.chatMd || (await fetch('chat.md').then((r) => r.text()));
+      const text = memory.chatMd || (memory.chatMd = await chunk('chat', 'md'));
       download(`${slug(main.dataset.title || 'chat')}.md`, text);
     } else if (what === 'print') {
       panel.hidden = true;
+      await ensureAll().catch(() => {});
       document.querySelectorAll('.cm-turn').forEach((t) => (t.style.contentVisibility = 'visible'));
       setTimeout(() => print(), 50);
     } else if (what === 'export') {
@@ -696,10 +741,13 @@ function setupAddBox() {
     }
     let body = link;
     if (form.hasAttribute('data-locked')) {
-      const pwKey = 'cm-pw:' + new URL('../', import.meta.url).pathname;
-      const pw = ls.get(pwKey, null) || prompt('Site password (used to encrypt the link before it goes into a public GitHub issue):');
-      if (!pw) return;
-      body = await sealLink(link, pw);
+      // Sealed with the remembered site key (no password prompt); else ask for the password.
+      if (site.key) body = await sealWithKey(link, site.key);
+      else {
+        const pw = prompt('Site password (used to encrypt the link before it goes into a public GitHub issue):');
+        if (!pw) return;
+        body = await sealLink(link, pw);
+      }
     }
     // Open synchronously-ish: some browsers block popups after await, so fall back to same tab.
     const url = `https://github.com/${form.dataset.repo}/issues/new?title=${encodeURIComponent('Add chat')}&body=${encodeURIComponent(body)}`;

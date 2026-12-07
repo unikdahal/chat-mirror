@@ -125,6 +125,7 @@ export function buildDil(block, primitives, opts = {}) {
     components: block.components || {},
     codeBlocks: block.codeBlocks || [],
     cdw: block.cdw || {},
+    tex: block.tex || null, // pre-rendered formulas (see MathText)
     persist, // for built-in components (flashcards) that keep progress like DIL.useState({key})
   };
   return h(DilContext.Provider, { value: ctx }, DIL.__root);

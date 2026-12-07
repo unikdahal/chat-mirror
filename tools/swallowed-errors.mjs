@@ -5,6 +5,7 @@ import { renderToString } from 'preact-render-to-string';
 import { normalizeShare } from '../src/normalize.mjs';
 import { buildDil } from '../src/dil/host.js';
 import { primitives } from '../src/dil/primitives.js';
+import '../src/dil/server-tex.mjs';
 
 const SAFE = 'function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}';
 for (const file of process.argv.slice(2)) {

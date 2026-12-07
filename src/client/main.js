@@ -5,9 +5,11 @@
 // - Widget state persists per device in localStorage (quiz answers, sliders…).
 import { render } from 'preact';
 import { buildDil } from '../dil/host.js';
-import { primitives } from '../dil/primitives.js';
+import { primitives, setTexLoader, setTexRenderer } from '../dil/primitives.js';
+import { site, chunk, setupTurns, ensureTurn, warmFirstAnswers, adoptWarm, isLoaded } from './turns.js';
+import { rememberedKey, storeKey, forgetKey, deriveKey, loadChunk, session } from './vault.js';
 import { setupNotes } from './notes.js';
-import { setupSearch, setupProgress, setupOffline, setupHeadings, setupActions, setupSettings, setupShortcuts, setupLibrary, applyPrefs, memory } from './features.js';
+import { setupSearch, setupProgress, setupOffline, setupHeadings, setupActions, setupSettings, setupShortcuts, setupLibrary, applyPrefs, precacheChat } from './features.js';
 
 const store = {
   get(k) {
@@ -61,14 +63,19 @@ function setupCopy() {
 }
 
 /* ---------- lazy widget activation ---------- */
-const memoryPrograms = new Map(); // filled when a locked page is decrypted
+// Formulas a widget computes from live state (rare) need KaTeX; everything the build
+// saw ships pre-rendered, so KaTeX is fetched only on first need.
+setTexLoader(() => import('../render/tex-client.js').then((m) => setTexRenderer(m.texToHtml)));
 
-async function loadProgram(el) {
-  const id = Number(el.dataset.wid);
-  if (memoryPrograms.has(id)) return memoryPrograms.get(id);
-  const res = await fetch(el.dataset.w);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${el.dataset.w}`);
-  return res.json();
+const programs = new Map(); // widget id -> program promise (programs never change)
+function loadProgram(el) {
+  const wid = el.dataset.wid;
+  if (!programs.has(wid)) {
+    const p = chunk(`w/${wid}`, 'json').then(JSON.parse);
+    p.catch(() => programs.delete(wid));
+    programs.set(wid, p);
+  }
+  return programs.get(wid);
 }
 
 /* ---------- GenUI: ChatGPT widget actions, mapped onto the archive ---------- */
@@ -158,20 +165,24 @@ function setupWidgets(root = document) {
   const main = root.querySelector('[data-chat]');
   if (!main) return;
   const chatId = main.dataset.chat;
-  const els = [...root.querySelectorAll('.dl-root[data-w]')];
-  if (!('IntersectionObserver' in window)) return els.forEach((el) => activate(el, chatId));
   const io = new IntersectionObserver(
     (entries) => {
       for (const en of entries) {
         if (en.isIntersecting) {
           io.unobserve(en.target);
-          activate(en.target, chatId);
+          // Hydrating a big widget is a long task: do it when the main thread is idle,
+          // after the answer around it has painted (a tap activates it at once).
+          idle(() => activate(en.target, chatId));
         }
       }
     },
-    { rootMargin: '800px 0px' }
+    { rootMargin: '600px 0px' }
   );
-  els.forEach((el) => io.observe(el));
+  // A widget whose answer is still arriving (head shown, rest loading) waits for cm:turn.
+  // (Fetching its program early measured slower: it competes with the first paint.)
+  const watch = (scope) => scope.querySelectorAll('.dl-root[data-w]').forEach((el) => !el.closest('.cm-answer[data-partial]') && io.observe(el));
+  watch(root);
+  main.addEventListener('cm:turn', (e) => watch(e.detail.turn));
   document.addEventListener('cm:reset', (e) => {
     const turn = document.getElementById(e.detail.turn);
     if (!turn) return;
@@ -199,6 +210,8 @@ function setupWidgets(root = document) {
   );
 }
 
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 50));
+
 /* ---------- contents sidebar ---------- */
 function setupToc() {
   const toc = document.querySelector('.cm-toc');
@@ -211,6 +224,12 @@ function setupToc() {
     const a = e.target.closest('.cm-toc a');
     if (a) {
       const turn = document.querySelector(a.getAttribute('href'));
+      if (turn && !isLoaded(turn) && turn.dataset.chunk && a.dataset.heading) {
+        // Heading inside an answer that has not loaded yet: load it, then jump.
+        e.preventDefault();
+        ensureTurn(turn).then(() => a.click());
+        return;
+      }
       let target = turn;
       const heading = a.dataset.heading;
       if (turn && heading) {
@@ -254,7 +273,7 @@ function setupToc() {
     top.addEventListener('click', () => scrollTo({ top: 0 }));
     const onScroll = () => top.classList.toggle('is-visible', scrollY > 1200);
     addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    requestAnimationFrame(onScroll); // (reading scrollY now would force layout mid-boot)
   }
 }
 
@@ -271,27 +290,50 @@ function setupFilter() {
 }
 
 /* ---------- locked pages ---------- */
-const b64d = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-async function decryptVault(vault, password) {
-  const { subtle } = crypto;
-  const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-  const key = await subtle.deriveKey(
-    { name: 'PBKDF2', salt: b64d(vault.salt), iterations: vault.iter, hash: 'SHA-256' },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['decrypt']
-  );
-  const gz = await subtle.decrypt({ name: 'AES-GCM', iv: b64d(vault.iv) }, key, b64d(vault.ct));
-  const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return JSON.parse(await new Response(stream).text());
-}
-
-const PW_KEY = 'cm-pw:' + new URL('../', import.meta.url).pathname; // whole site
+// Format v2 (src/chunks.mjs): one site key, remembered as a non-extractable CryptoKey.
 const TITLES_KEY = 'cm-titles:' + new URL('../', import.meta.url).pathname;
 
-/* Locked library: titles/previews are encrypted; reveal them with the site password. */
+/** Unlock flow shared by the library and chat pages. `open(key)` throws on a wrong key. */
+async function unlockWith(form, kdf, open) {
+  const key = await rememberedKey(kdf);
+  if (key) {
+    try {
+      await open(key);
+      return;
+    } catch {
+      await forgetKey(kdf); // password changed since: ask again
+    }
+  }
+  document.querySelector('[data-unlocking]')?.setAttribute('hidden', '');
+  if (!form) return;
+  form.hidden = false;
+  form.querySelector('input[name=pw]')?.focus();
+  const submit = async () => {
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    btn.textContent = 'Unlocking…';
+    try {
+      const pw = form.pw.value;
+      const k = await deriveKey(pw, kdf);
+      await open(k);
+      session.password = pw;
+      await storeKey(k, kdf, form.remember?.checked ?? true);
+      form.hidden = true;
+    } catch {
+      form.querySelector('.cm-lock-err').hidden = false;
+    }
+    btn.disabled = false;
+    btn.textContent = 'Unlock';
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submit();
+  });
+  // Submitted before this script loaded? (inline handler marked it) — run it now.
+  if (form.dataset.pending && form.pw.value) submit();
+}
+
+/* Locked library: titles/previews are encrypted; reveal them with the site key. */
 function revealTitles(map) {
   for (const card of document.querySelectorAll('.cm-card[data-chat-id]')) {
     const t = map[card.dataset.chatId];
@@ -304,58 +346,40 @@ function revealTitles(map) {
     if (lock) lock.textContent = 'encrypted';
   }
   document.querySelector('[data-filter]')?.dispatchEvent(new Event('input'));
+  // refresh "Continue reading" with the real title
+  const cont = document.querySelector('.cm-continue-title');
+  const href = document.querySelector('.cm-continue-card')?.getAttribute('href');
+  const card = href && document.querySelector(`.cm-card[href="${href}"] .cm-card-title`);
+  if (cont && card) cont.textContent = card.textContent;
 }
 
 async function setupIndexVault() {
   const vaultEl = document.getElementById('cm-index-vault');
   if (!vaultEl) return;
-  const vault = JSON.parse(vaultEl.textContent);
-  const form = document.querySelector('[data-index-unlock]');
-  const open = async (pw, remember) => {
-    const map = await decryptVault(vault, pw);
-    if (remember) store.set(PW_KEY, pw);
+  const kdf = JSON.parse(vaultEl.textContent);
+  site.locked = true;
+  await unlockWith(document.querySelector('[data-index-unlock]'), kdf, async (key) => {
+    const map = JSON.parse(await loadChunk(kdf.chunk, { key, aad: kdf.aad }));
+    site.key = key;
     try {
       sessionStorage.setItem(TITLES_KEY, JSON.stringify(map)); // lets lock screens name their chat
     } catch {}
     revealTitles(map);
-    if (form) form.hidden = true;
-  };
-  const saved = store.get(PW_KEY);
-  if (saved) {
-    try {
-      await open(saved, false);
-    } catch {
-      store.del(PW_KEY);
-    }
-  }
-  if (!form) return;
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = form.querySelector('button');
-    btn.disabled = true;
-    btn.textContent = 'Unlocking…';
-    try {
-      await open(form.pw.value, form.remember.checked);
-      // refresh "Continue reading" etc. with real titles
-      const cont = document.querySelector('.cm-continue-title');
-      if (cont) {
-        const card = document.querySelector(`.cm-card[href="${document.querySelector('.cm-continue-card')?.getAttribute('href')}"] .cm-card-title`);
-        if (card) cont.textContent = card.textContent;
-      }
-    } catch {
-      form.querySelector('.cm-lock-err').hidden = false;
-    }
-    btn.disabled = false;
-    btn.textContent = 'Unlock';
   });
-  if (form.dataset.pending && form.pw.value) form.requestSubmit();
 }
 
-function setupLock() {
+async function setupLock() {
+  // The inline bootstrap already opened the chat with the remembered key?
+  const early = await window.__cmEarly;
+  if (early) {
+    Object.assign(site, { locked: true, slug: early.slug, key: early.key });
+    boot(adoptWarm(early.warm));
+    return true;
+  }
   const form = document.querySelector('[data-unlock]');
   const vaultEl = document.getElementById('cm-vault');
   if (!form || !vaultEl) return false;
-  const vault = JSON.parse(vaultEl.textContent);
+  const kdf = JSON.parse(vaultEl.textContent);
   try {
     const known = JSON.parse(sessionStorage.getItem(TITLES_KEY) || '{}')[form.dataset.chatId];
     if (known) {
@@ -363,39 +387,30 @@ function setupLock() {
       document.title = known.title;
     }
   } catch {}
-  const open = async (pw, remember) => {
-    const { body, widgets, markdown, chatMd } = await decryptVault(vault, pw);
-    if (remember) store.set(PW_KEY, pw);
-    widgets.forEach((w, i) => memoryPrograms.set(i, w));
-    memory.markdown = markdown || null;
-    memory.chatMd = chatMd || null;
+  Object.assign(site, { locked: true, slug: kdf.slug });
+  await unlockWith(form, kdf, async (key) => {
+    performance.mark('cm:key');
+    site.key = key;
+    const first = warmFirstAnswers(); // decrypt the first answer while the frame is decrypted
+    let frame;
+    try {
+      frame = JSON.parse(await chunk('frame', 'json'));
+    } catch (err) {
+      site.key = null;
+      throw err;
+    }
+    const { body, title } = frame;
+    performance.mark('cm:frame');
     document.body.classList.remove('cm-locked');
     document.body.innerHTML = body;
-    const title = document.querySelector('.cm-top-title h1');
-    if (title) document.title = title.textContent;
-    boot();
-  };
-  const saved = store.get(PW_KEY);
-  if (saved) open(saved, false).catch(() => store.del(PW_KEY));
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = form.querySelector('button');
-    btn.disabled = true;
-    btn.textContent = 'Unlocking…';
-    try {
-      await open(form.pw.value, form.remember.checked);
-    } catch {
-      form.querySelector('.cm-lock-err').hidden = false;
-      btn.disabled = false;
-      btn.textContent = 'Unlock';
-    }
+    document.title = title;
+    boot(first);
   });
-  // Submitted before this script loaded? (inline handler marked it) — run it now.
-  if (form.dataset.pending && form.pw.value) form.requestSubmit();
   return true;
 }
 
-function boot() {
+function boot(first = site.locked ? [] : warmFirstAnswers()) {
+  setupTurns(first);
   setupWidgets();
   setupToc();
   setupFilter();
@@ -409,11 +424,16 @@ function boot() {
     setupActions();
     setupShortcuts(headings);
     setupNotes(main.dataset.chat);
+    precacheChat();
   }
+  performance.mark('cm:booted');
 }
 
+performance.mark('cm:app');
 applyPrefs();
 setupTheme();
 setupCopy();
 setupOffline();
-if (!setupLock()) setupIndexVault().finally(boot);
+setupLock().then((locked) => {
+  if (!locked) setupIndexVault().finally(boot);
+});
