@@ -1023,3 +1023,6 @@ a.dl-chip:focus-visible {
   color: var(--dl-muted);
 }
 .dl-choice:has(input:disabled) { cursor: default; opacity: 0.6; }
+.dl-select[data-empty] { color: var(--dl-muted); }
+.dl-select option { color: var(--dl-text); }
+.dl-entity[title] { text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: help; }

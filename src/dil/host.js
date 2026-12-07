@@ -12,15 +12,28 @@ import { useState, useContext, useMemo, useCallback, useRef, useEffect, useLayou
 /** Per-program data: { components, codeBlocks, cdw, constants, persist?: {get,set} } */
 export const DilContext = createContext(null);
 
+const BASE_COMPONENTS = ['Cite', 'FileCite', 'Link', 'MemoryCite'];
+
+/** Component identifiers a program uses as free variables (e.g. Entity), beyond the classic four. */
+function componentNames(code) {
+  const names = new Set(BASE_COMPONENTS);
+  for (const m of code.matchAll(/__dil\.jsx\(([A-Z][\w$]*)[,)]/g)) {
+    const name = m[1];
+    if (!new RegExp(`(?:function|const|let|var)\\s+${name}\\b`).test(code)) names.add(name);
+  }
+  return [...names];
+}
+
 const compiled = new Map();
 function compile(code) {
-  let fn = compiled.get(code);
-  if (!fn) {
+  let entry = compiled.get(code);
+  if (!entry) {
+    const names = componentNames(code);
     // eslint-disable-next-line no-new-func
-    fn = new Function('DIL', '__dil', 'Cite', 'FileCite', 'Link', 'MemoryCite', code);
-    compiled.set(code, fn);
+    entry = { names, fn: new Function('DIL', '__dil', ...names, code) };
+    compiled.set(code, entry);
   }
-  return fn;
+  return entry;
 }
 
 /**
@@ -88,7 +101,8 @@ export function buildDil(block, primitives, opts = {}) {
     },
     __root: null,
   };
-  compile(block.code)(DIL, __dil, primitives.Cite, primitives.FileCite, primitives.Link, primitives.MemoryCite);
+  const { names, fn } = compile(block.code);
+  fn(DIL, __dil, ...names.map((name) => primitives[name] ?? primitives.UnknownComponent));
   const ctx = {
     constants: block.constants || {},
     components: block.components || {},

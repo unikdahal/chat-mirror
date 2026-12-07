@@ -447,15 +447,21 @@ function Radio({ value, disabled, children }) {
     h('span', null, children));
 }
 
-function Select({ options = [], value, onChange, size, block, ...props }) {
+function Select({ options = [], value, onChange, size, block, placeholder, disabled, ...props }) {
+  const empty = value == null || value === '';
+  const hasEmpty = options.some((option) => option.value === '');
   return h('select', {
     class: 'dl-field dl-select',
     'data-size': size,
     'data-block': block === false ? 'false' : undefined,
-    value,
-    'aria-label': props['aria-label'],
+    'data-empty': placeholder && empty ? 'true' : undefined,
+    value: empty && placeholder && !hasEmpty ? '' : value,
+    disabled,
+    'aria-label': props['aria-label'] ?? placeholder,
     onChange: (event) => onChange?.(event.currentTarget.value),
-  }, options.map((option) => h('option', { key: option.value, value: option.value }, option.label)));
+  },
+  placeholder && !hasEmpty && h('option', { value: '', disabled: true, hidden: true }, placeholder),
+  options.map((option) => h('option', { key: option.value, value: option.value, disabled: option.disabled }, option.label)));
 }
 
 function Textarea({ value, onChange, rows = 3, placeholder, ...props }) {
@@ -657,6 +663,10 @@ export const primitives = Object.assign(Object.create(null), {
   Link,
   FileCite,
   MemoryCite: () => h('span', { class: 'dl-chip dl-memory' }, 'memory'),
+  // Entity reference (book, person, place…): ChatGPT shows the name with a hover card; we keep the name.
+  Entity: ({ value, disambig, children }) => h('span', { class: 'dl-entity', title: disambig || undefined }, value ?? children),
+  // Any other model component we have never seen: show its text instead of crashing.
+  UnknownComponent: ({ value, label, title, children }) => h('span', { class: 'dl-entity' }, children ?? value ?? label ?? title ?? null),
   __chatgptClientDefinedWidget: CodeWidget,
   Unknown: ({ __type, children }) => h('div', { 'data-dl-unknown': __type ?? '' }, children),
 });

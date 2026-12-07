@@ -2,6 +2,8 @@
 // the site builder consumes (see docs/FORMAT.md). Everything the viewer does not
 // need (search dumps, tool output, system prompts, internal ids) is dropped.
 
+import { recoverDroppedDeclarations, restoreLiteralBraces } from './dil/recover.mjs';
+
 const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})([^\n`]*)\n([\s\S]*?)\n\1\2[ \t]*$/gm;
 
 /** Extract fenced code blocks from markdown in document order. */
@@ -126,9 +128,14 @@ function dilBlock(msg) {
   for (const [id, w] of Object.entries(dil.clientDefinedWidgets || {})) {
     if (typeof w?.refIndex === 'number') cdw[id] = w.refIndex;
   }
+  // Declarations ChatGPT's compiler dropped over a model typo (widget renders empty there).
+  const source = textOf(msg.content);
+  const { code: withData, recovered } = recoverDroppedDeclarations(dil.code, source);
+  const { code } = restoreLiteralBraces(withData, source);
   return {
     type: 'dil',
-    code: dil.code,
+    code,
+    recovered: recovered.length ? recovered : undefined,
     constants: dil.constants || {},
     components,
     codeBlocks: fences,
