@@ -1,0 +1,113 @@
+name: Publish chats
+
+# Three ways to add a chat, none of which need chatgpt.com access from your machine:
+#   1. Actions tab → "Publish chats" → Run workflow → paste share link(s)
+#   2. Open an issue whose body contains share link(s) (only the repo owner's issues are processed)
+#   3. Locally: `npm run add -- <link>` then git push
+# Every push to main rebuilds and redeploys the GitHub Pages site.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+    inputs:
+      links:
+        description: 'ChatGPT share link(s), separated by spaces or commas. Leave empty to just rebuild.'
+        required: false
+        default: ''
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  issues: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Collect links
+        id: links
+        env:
+          INPUT_LINKS: ${{ inputs.links }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          links="$(printf '%s\n%s\n%s' "$INPUT_LINKS" "$ISSUE_TITLE" "$ISSUE_BODY" \
+            | grep -oiE 'https?://(chatgpt\.com|chat\.openai\.com)/share/(e/)?[0-9a-f-]{36}|cmlink1\.[A-Za-z0-9_.-]+' | sort -u | tr '\n' ' ')"
+          # Share links are capabilities: keep them out of public logs.
+          for l in $links; do echo "::add-mask::$l"; done
+          echo "links=$links" >> "$GITHUB_OUTPUT"
+          echo "Found $(echo $links | wc -w) link(s)"
+
+      - name: Fetch and archive chats
+        id: add
+        if: steps.links.outputs.links != ''
+        env:
+          LINKS: ${{ steps.links.outputs.links }}
+          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          node bin/chat-mirror.mjs add $LINKS 2>&1 | tee add.log
+
+      - name: Commit archived chats
+        if: steps.links.outputs.links != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add chats
+          if ! git diff --cached --quiet; then
+            git commit -m "Archive chat(s) via workflow"
+            git push
+          fi
+
+      - name: Build site
+        env:
+          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+        run: node bin/chat-mirror.mjs build --out site
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Report back on the issue
+        if: always() && github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          if [ "$OUTCOME" = "success" ]; then
+            gh issue close "${{ github.event.issue.number }}" --comment "Archived ✅ — live in ~1 min at $site"
+          else
+            gh issue comment "${{ github.event.issue.number }}" --body "Failed ❌ — see the workflow log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

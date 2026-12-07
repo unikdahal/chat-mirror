@@ -1,0 +1,57 @@
+// Locked (password) build: page holds only ciphertext; unlocking renders chat + live widgets.
+// Usage: CHAT_MIRROR_PASSWORD=... node bin/chat-mirror.mjs build --out .cache/locked && node test/locked.e2e.mjs .cache/locked <password>
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const OUT = path.resolve(process.argv[2] || '.cache/locked');
+const PW = process.argv[3] || 'test-pass-123';
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.endsWith('/')) p += 'index.html';
+  const f = path.join(OUT, p);
+  if (!f.startsWith(OUT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+}).listen(0);
+const base = `http://localhost:${server.address().port}/`;
+const fails = [];
+const check = (c, m) => (console.log(`${c ? '✓' : '✗'} ${m}`), c || fails.push(m));
+
+const all = fs.readdirSync(OUT, { recursive: true }).filter((f) => /\.(html|json|md)$/.test(f));
+const leaks = all.filter((f) => /network|subnet|lok sewa/i.test(fs.readFileSync(path.join(OUT, f), 'utf8')));
+check(leaks.length === 0, `no plaintext chat content in published files${leaks.length ? ': ' + leaks.join(', ') : ''}`);
+
+const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+try {
+  await page.goto(base, { waitUntil: 'load' });
+  await page.locator('a.cm-card').first().click();
+  await page.fill('input[name=pw]', 'wrong');
+  await page.click('[data-unlock] button');
+  await page.locator('.cm-lock-err').waitFor({ state: 'visible', timeout: 20000 });
+  check(true, 'wrong password rejected');
+  await page.fill('input[name=pw]', PW);
+  await page.check('input[name=remember]');
+  await page.click('[data-unlock] button');
+  await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+  check((await page.locator('.cm-turn').count()) > 0, 'unlocked chat renders');
+  const n = await page.locator('.dl-root[data-w]').count();
+  for (let i = 0; i < n; i++) await page.locator('.dl-root[data-w]').nth(i).scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => [...document.querySelectorAll('.dl-root[data-w]')].every((e) => e.dataset.live === 'on'), null, { timeout: 30000 }).catch(() => {});
+  const live = await page.$$eval('.dl-root[data-w]', (els) => els.filter((e) => e.dataset.live === 'on').length);
+  check(live === n, `${live}/${n} widgets live after unlock`);
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+  check(true, 'remembered password auto-unlocks');
+  check(errors.length === 0, `no page errors ${errors.slice(0, 3).join(' | ')}`);
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(fails.length ? `${fails.length} failed` : 'Locked build checks passed');
+process.exit(fails.length ? 1 : 0);

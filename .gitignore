@@ -1,0 +1,7 @@
+node_modules/
+site/
+.cache/
+# raw chat data + specimens derived from it: never publish
+/fixtures/
+/spec/
+*.log
