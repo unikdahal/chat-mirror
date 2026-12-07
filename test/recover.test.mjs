@@ -74,3 +74,10 @@ test('inserts a single dropped statement before the next kept one', () => {
   assert.deepEqual(out.recovered, ['b']);
   assert.ok(out.code.indexOf('const b=') > out.code.indexOf('const [a') && out.code.indexOf('const b=') < out.code.indexOf('const c='));
 });
+
+test('closes a @body statement whose final brace is missing', () => {
+  const c = `${head}return __dilSafe(()=>(go()),null)}))`;
+  const out = recoverDroppedBody(c, '{@body const go=()=>{return 1} \n{@body const two=2}\n<text>{go()}</text>');
+  assert.deepEqual(out.recovered, ['go', 'two']);
+  assert.ok(out.code.includes('const go=__dilSafe(()=>(()=>{return 1}),undefined)'));
+});

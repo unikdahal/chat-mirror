@@ -12,12 +12,16 @@ const CLOSERS = new Set([']', '}', ')']);
  * Scan from `start` (an opening bracket) to its matching closer, string-aware.
  * Mismatched closers are rewritten to the expected one. Returns { end, text, fixes } or null.
  */
-function scanBalanced(src, start) {
+function scanBalanced(src, start, { closeAtNextBlock = false } = {}) {
   const out = [];
   const stack = [];
   let fixes = 0;
   for (let i = start; i < src.length; i++) {
     const ch = src[i];
+    // A `{@body …` statement missing its final `}`: the next line starts another block or markup.
+    if (closeAtNextBlock && ch === '\n' && stack.length === 1 && /^\s*(?:\{[@#/:]|<[A-Za-z/])/.test(src.slice(i + 1, i + 40))) {
+      return { end: i, text: `${out.join('').trimEnd()}}`, fixes: fixes + 1 };
+    }
     if (ch === '"' || ch === "'" || ch === '`') {
       let j = i + 1;
       while (j < src.length && src[j] !== ch) {
@@ -195,7 +199,7 @@ export function recoverDroppedBody(code, source) {
 
   const stmts = [];
   for (const m of source.matchAll(/\{@body\s/g)) {
-    const block = scanBalanced(source, m.index);
+    const block = scanBalanced(source, m.index, { closeAtNextBlock: true });
     if (!block) continue;
     const text = block.text.slice(block.text.indexOf('@body') + 5, -1).trim().replace(/;\s*$/, '');
     const c = compileBodyStatement(text);

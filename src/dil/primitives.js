@@ -5,6 +5,11 @@ import * as lucide from 'lucide';
 import { DilContext } from './host.js';
 
 const SvgContext = createContext(false);
+// Inside <mask>, paint is luminance data (white = show, black = hide): never theme it.
+const MaskContext = createContext(false);
+// Paint context for SVG shapes: 'marker' (arrowheads: use ink, they sit on the page) and
+// 'outline' (inside a stroked <g> without a fill: unfilled shapes are outlines, not blobs).
+const PaintContext = createContext(null);
 const RadioContext = createContext(null);
 
 const colors = {
@@ -115,7 +120,7 @@ function boxStyle(props) {
     overflow: scrollable ? 'auto' : clip ? 'hidden' : undefined,
     background: surfaces[background] ?? background,
     // White on this fill below 3:1 → labels switch to near-black.
-    '--dl-on-fill': hexLuminance(background) == null ? undefined : 1.05 / (hexLuminance(background) + 0.05) < 3 ? '#16202c' : '#fff',
+    '--dl-on-fill': props.theme === 'dark' ? '#fff' : hexLuminance(background) == null ? undefined : 1.05 / (hexLuminance(background) + 0.05) < 3 ? '#16202c' : '#fff',
     borderStyle: border ? 'solid' : undefined,
     borderWidth: border ? border.size ?? 1 : undefined,
     borderColor: border ? borderInk(border.color) : undefined,
@@ -247,7 +252,8 @@ function Box({ children, ...props }) {
     'data-fixed': fixed || undefined,
     'data-percent-width': typeof props.width === 'string' && props.width.endsWith('%') ? true : undefined,
     'data-fixed-height': props.height != null || undefined,
-    'data-fill': fillKind(props.background),
+    'data-fill': props.theme === 'dark' ? 'dark' : fillKind(props.background),
+    'data-dl-theme': props.theme === 'dark' ? 'dark' : undefined,
     style,
   }, children);
 }
@@ -320,9 +326,17 @@ function Svg({ children, size, ...props }) {
 function svgPrimitive(tag) {
   return ({ children, ...props }) => {
     const attrs = svgAttributes(props);
+    if (useContext(MaskContext)) return h(tag, attrs, children);
+    const paint = useContext(PaintContext);
     const fill = diagramPaint[props.fill?.toLowerCase()] ?? hueFamily(props.fill);
     const stroke = diagramPaint[props.stroke?.toLowerCase()] ?? hueFamily(props.stroke);
-    if (fill) {
+    // Surface tokens ("surface", "surface-secondary"…) are box colours, not SVG colours.
+    if (surfaces[props.fill]) attrs.fill = surfaces[props.fill];
+    if (surfaces[props.stroke]) attrs.stroke = surfaces[props.stroke];
+    if (fill && (paint === 'marker' || tag === 'g')) {
+      // Arrowheads and group fills (which colour the group's text) are ink, not diagram fill.
+      attrs.fill = `var(--dl-ink-${fill})`;
+    } else if (fill) {
       const opacity = Number(props.fillOpacity ?? 1);
       if (opacity >= 0.5) {
         attrs.fill = `var(--dl-diagram-${fill})`;
@@ -335,12 +349,18 @@ function svgPrimitive(tag) {
     }
     if (stroke) attrs.stroke = `var(--dl-ink-${stroke})`;
     // Stroked shape without a fill = outline (slots, rings, frames), not a solid currentColor block.
-    if (props.fill == null && tag !== 'g' && props.stroke && props.stroke !== 'none') {
+    if (props.fill == null && tag !== 'g' && ((props.stroke && props.stroke !== 'none') || (paint === 'outline' && props.stroke == null))) {
       attrs.fill = 'none';
     }
     if (tag === 'g' && Number(props.opacity) > 0) {
       attrs['data-dimmed'] = 'true';
       attrs.style = { '--dl-group-opacity': props.opacity };
+    }
+    if (tag === 'g' && props.stroke && props.stroke !== 'none' && props.fill == null) {
+      return h(tag, attrs, h(PaintContext.Provider, { value: 'outline' }, children));
+    }
+    if (tag === 'g' && props.fill != null && paint === 'outline') {
+      return h(tag, attrs, h(PaintContext.Provider, { value: null }, children));
     }
     return h(tag, attrs, children);
   };
@@ -380,7 +400,9 @@ function Pressable({ onClick, children, ...props }) {
   return h('button', {
     type: 'button',
     class: 'dl-pressable',
-    'data-fill': fillKind(props.background),
+    'data-direction': props.direction,
+    'data-fill': props.theme === 'dark' ? 'dark' : fillKind(props.background),
+    'data-dl-theme': props.theme === 'dark' ? 'dark' : undefined,
     style: boxStyle({
       ...props,
       align: props.align ?? (props.size != null ? 'center' : undefined),
@@ -389,8 +411,9 @@ function Pressable({ onClick, children, ...props }) {
     'data-sized': props.size != null || undefined,
     'aria-label': props['aria-label'] ?? props.title,
     title: props.title,
-    disabled: props.disabled,
-    onClick: onClick && (() => onClick()),
+    disabled: props.disabled || undefined,
+    'aria-disabled': props.disabled || undefined,
+    onClick: onClick && (() => !props.disabled && onClick()),
   }, children);
 }
 
@@ -506,20 +529,65 @@ const iconAliases = {
   'check-circle': 'circle-check',
 };
 
-function Icon({ name, size = 'md', color }) {
+function Icon({ name, size, color, inline }) {
+  size ??= inline ? '1em' : 'md';
   const key = (iconAliases[name] ?? name ?? '').replace(/(^|[-_\s])([a-z\d])/gi, (_, separator, letter) => letter.toUpperCase());
   const icon = lucide[key];
   const [, attrs, shapes] = Array.isArray(icon) ? icon : lucide.Dot;
   const dimension = iconSizes[size] ?? size;
   return h('svg', {
     ...attrs,
-    class: 'dl-icon',
+    class: inline ? 'dl-icon dl-icon-inline' : 'dl-icon',
     width: dimension,
     height: dimension,
     style: textStyle({ color }),
     'aria-hidden': 'true',
     focusable: 'false',
   }, shapes.map(([tag, props], index) => h(tag, { ...props, key: index })));
+}
+
+/** ChatGPT's flashcard deck: tap to flip, step through, mark what you know. */
+function LearningFlashcards({ title, cards }) {
+  const deck = (Array.isArray(cards) ? cards : [])
+    .map((c) => (Array.isArray(c) ? { front: c[0], back: c[1] } : c))
+    .filter((c) => c && (c.front != null || c.back != null));
+  const [index, setIndex] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const [known, setKnown] = useState(() => new Set());
+  if (!deck.length) return title ? h('div', { class: 'dl-flash' }, h('span', { class: 'dl-title' }, title)) : null;
+  const i = Math.min(index, deck.length - 1);
+  const card = deck[i];
+  const go = (to) => { setIndex((to + deck.length) % deck.length); setFlipped(false); };
+  const mark = (ok) => {
+    setKnown((prev) => { const next = new Set(prev); if (ok) next.add(i); else next.delete(i); return next; });
+    go(i + 1);
+  };
+  const side = flipped ? 'Answer' : 'Question';
+  return h('div', { class: 'dl-flash' },
+    h('div', { class: 'dl-flash-head' },
+      title && h('span', { class: 'dl-title', 'data-size': 'md' }, title),
+      h('span', { class: 'dl-flash-count', 'aria-live': 'polite' }, `${i + 1} / ${deck.length}`, h('span', null, ` · ${known.size} known`))),
+    h('div', { class: 'dl-flash-progress', 'aria-hidden': 'true' }, h('span', { style: { inlineSize: `${(known.size / deck.length) * 100}%` } })),
+    h('button', {
+      type: 'button',
+      class: 'dl-flash-card',
+      'data-flipped': flipped || undefined,
+      'data-known': known.has(i) || undefined,
+      'aria-label': `${side}, card ${i + 1} of ${deck.length}. Activate to ${flipped ? 'show the question' : 'reveal the answer'}.`,
+      onClick: () => setFlipped((f) => !f),
+      onKeyDown: (e) => {
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(i + 1); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); go(i - 1); }
+      },
+    },
+      h('span', { class: 'dl-flash-side' }, side),
+      h('span', { class: 'dl-flash-text' }, flipped ? card.back : card.front),
+      h('span', { class: 'dl-flash-hint' }, flipped ? 'Tap to see the question' : 'Tap to reveal the answer')),
+    h('div', { class: 'dl-flash-actions' },
+      h(Button, { variant: 'outline', color: 'secondary', onClick: () => go(i - 1), 'aria-label': 'Previous card' }, h(Icon, { name: 'chevron-left', size: 'sm' })),
+      h(Button, { variant: 'outline', color: 'secondary', onClick: () => mark(false) }, 'Review again'),
+      h(Button, { variant: 'solid', color: 'primary', onClick: () => mark(true) }, 'Know it'),
+      h(Button, { variant: 'outline', color: 'secondary', onClick: () => go(i + 1), 'aria-label': 'Next card' }, h(Icon, { name: 'chevron-right', size: 'sm' }))));
 }
 
 function externalUrl(url) {
@@ -686,7 +754,8 @@ export const primitives = Object.assign(Object.create(null), {
   polygon: svgPrimitive('polygon'),
   defs: ({ children }) => h('defs', null, children),
   clipPath: ({ children, ...props }) => h('clipPath', svgAttributes(props), children),
-  marker: ({ children, ...props }) => h('marker', svgAttributes(props), children),
+  mask: ({ children, ...props }) => h('mask', svgAttributes(props), h(MaskContext.Provider, { value: true }, children)),
+  marker: ({ children, ...props }) => h('marker', svgAttributes(props), h(PaintContext.Provider, { value: 'marker' }, children)),
   linearGradient: ({ children, ...props }) => h('linearGradient', svgAttributes(props), children),
   stop: (props) => h('stop', svgAttributes(props)),
   tspan: ({ children, ...props }) => {
@@ -696,7 +765,9 @@ export const primitives = Object.assign(Object.create(null), {
     return h('tspan', attrs, children);
   },
   table: Table,
-  'table-row': ({ children }) => h('tr', null, children),
+  // A header row renders its cells as <th>.
+  'table-row': ({ header, children }) => h('tr', { 'data-header': header || undefined },
+    header ? toChildArray(children).map((c) => (c?.type === TableCell ? h(TableCell, { ...c.props, header: true }) : c)) : children),
   'table-cell': TableCell,
   button: Button,
   pressable: Pressable,
@@ -715,6 +786,7 @@ export const primitives = Object.assign(Object.create(null), {
   MemoryCite: () => h('span', { class: 'dl-chip dl-memory' }, 'memory'),
   AsyncImage,
   AsyncImageGroup,
+  LearningFlashcards,
   // Entity reference (book, person, place…): ChatGPT shows the name with a hover card; we keep the name.
   Entity: ({ value, disambig, children }) => h('span', { class: 'dl-entity', title: disambig || undefined }, value ?? children),
   // Any other model component we have never seen: show its text instead of crashing.

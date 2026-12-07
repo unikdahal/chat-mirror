@@ -1060,3 +1060,122 @@ a.dl-chip:focus-visible {
 :is(.dl-box, .dl-row, .dl-pressable):is([data-fill="light"], [data-fill="surface"]) { color: var(--dl-text-base); --dl-muted: var(--dl-muted-base); --dl-text: var(--dl-text-base); }
 
 .dl-table[data-sizing="equal"] { inline-size: max(100%, calc(var(--dl-cols, 1) * 3rem)); }
+
+/* theme="dark" on a box/pressable: the content sits on a dark fill, use the dark palette inside. */
+.dl-root [data-dl-theme=dark] {
+  --dl-surface: #202427;
+  --dl-surface-secondary: #282d31;
+  --dl-surface-tertiary: #32393e;
+  --dl-text: #edf0f2;
+  --dl-text-base: #edf0f2;
+  --dl-muted: rgb(255 255 255 / 0.84);
+  --dl-muted-base: rgb(255 255 255 / 0.84);
+  --dl-border: rgb(255 255 255 / 0.28);
+  --dl-separator: rgb(255 255 255 / 0.2);
+  --dl-ink-teal: #9ff0e4;
+  --dl-ink-blue: #c3dbff;
+  --dl-ink-amber: #ffd59e;
+  --dl-ink-red: #ffc9c7;
+  --dl-ink-slate: #dbe4ef;
+  --dl-ink-purple: #e0d1ff;
+  --dl-ink-pink: #ffc7df;
+  color: #fff;
+  color-scheme: dark;
+}
+
+.dl-icon-inline {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  vertical-align: -0.125em;
+  margin-inline-end: 0.2em;
+}
+
+/* LearningFlashcards */
+.dl-flash {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--dl-border);
+  border-radius: 16px;
+  background: var(--dl-surface);
+}
+.dl-flash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.dl-flash-count {
+  color: var(--dl-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dl-flash-progress {
+  block-size: 4px;
+  border-radius: 4px;
+  background: var(--dl-surface-tertiary);
+  overflow: hidden;
+}
+.dl-flash-progress > span {
+  display: block;
+  block-size: 100%;
+  background: var(--dl-accent);
+  transition: inline-size 0.2s;
+}
+.dl-flash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-block-size: 11rem;
+  padding: 20px 16px;
+  border: 1px solid var(--dl-border);
+  border-radius: 14px;
+  background: var(--dl-surface-secondary);
+  color: var(--dl-text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.dl-flash-card[data-flipped] {
+  background: var(--dl-accent-soft);
+  border-color: var(--dl-accent);
+}
+.dl-flash-card[data-known] .dl-flash-side::after {
+  content: " · known";
+  color: var(--dl-success);
+}
+.dl-flash-side {
+  color: var(--dl-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dl-flash-text {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.45;
+  max-inline-size: 36rem;
+}
+.dl-flash-hint {
+  color: var(--dl-muted);
+  font-size: 0.8125rem;
+}
+.dl-flash-actions {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr auto;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .dl-flash-actions .dl-button { min-block-size: 44px; min-inline-size: 44px; }
+}
+
+/* Fields in a row share it: width:100% would squeeze flex:1 siblings (labels) to 0px. */
+.dl-row > select.dl-field { width: auto; flex: 0 0 auto; max-inline-size: 60%; }
+.dl-row > :is(input, textarea).dl-field { width: auto; flex: 1 1 10rem; min-inline-size: 6rem; }
