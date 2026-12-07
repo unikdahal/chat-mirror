@@ -344,8 +344,9 @@ function Svg({ children, size, ...props }) {
 function svgPrimitive(tag) {
   return ({ children, ...props }) => {
     const attrs = svgAttributes(props);
-    if (useContext(MaskContext)) return h(tag, attrs, children);
+    const inMask = useContext(MaskContext);
     const paint = useContext(PaintContext);
+    if (inMask) return h(tag, attrs, children);
     const fill = diagramPaint[props.fill?.toLowerCase()] ?? hueFamily(props.fill);
     const stroke = diagramPaint[props.stroke?.toLowerCase()] ?? hueFamily(props.stroke);
     // Surface tokens ("surface", "surface-secondary"…) are box colours, not SVG colours.
@@ -576,19 +577,36 @@ function Icon({ name, size, color, inline }) {
 }
 
 /** ChatGPT's flashcard deck: tap to flip, step through, mark what you know. */
-function LearningFlashcards({ title, cards }) {
+/** useState that survives reloads through the widget's persist store (cleared by Reset activities). */
+function usePersisted(key, initial) {
+  const persist = useContext(DilContext)?.persist;
+  const [value, setValue] = useState(() => {
+    const saved = key && persist ? persist.get(key) : undefined;
+    return saved !== undefined ? saved : initial;
+  });
+  const set = (next) => setValue((prev) => {
+    const v = typeof next === 'function' ? next(prev) : next;
+    if (key && persist) persist.set(key, v);
+    return v;
+  });
+  return [value, set];
+}
+
+function LearningFlashcards({ title, cards, __resolutionId }) {
   const deck = (Array.isArray(cards) ? cards : [])
     .map((c) => (Array.isArray(c) ? { front: c[0], back: c[1] } : c))
     .filter((c) => c && (c.front != null || c.back != null));
-  const [index, setIndex] = useState(0);
+  const id = `flashcards:${__resolutionId ?? title ?? ''}`;
+  const [index, setIndex] = usePersisted(`${id}:index`, 0);
   const [flipped, setFlipped] = useState(false);
-  const [known, setKnown] = useState(() => new Set());
+  const [knownList, setKnownList] = usePersisted(`${id}:known`, []);
+  const known = new Set(knownList);
   if (!deck.length) return title ? h('div', { class: 'dl-flash' }, h('span', { class: 'dl-title' }, title)) : null;
   const i = Math.min(index, deck.length - 1);
   const card = deck[i];
   const go = (to) => { setIndex((to + deck.length) % deck.length); setFlipped(false); };
   const mark = (ok) => {
-    setKnown((prev) => { const next = new Set(prev); if (ok) next.add(i); else next.delete(i); return next; });
+    setKnownList((prev) => { const next = new Set(prev); if (ok) next.add(i); else next.delete(i); return [...next]; });
     go(i + 1);
   };
   const side = flipped ? 'Answer' : 'Question';
