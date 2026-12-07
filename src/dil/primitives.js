@@ -46,6 +46,24 @@ const diagramPaint = {
  * and greys outside the mid range are left untouched.
  */
 const familyCache = new Map();
+/** Pastel hex (very light but clearly tinted, e.g. #fee2e2) → its hue family, else null. */
+function pastelFamily(color) {
+  const m = typeof color === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+  if (!m) return null;
+  let hex = m[1];
+  if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (l < 0.85 || l > 0.985 || sat < 0.3) return null;
+  let hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = (hue * 60 + 360) % 360;
+  return hue < 15 || hue >= 345 ? 'red' : hue < 65 ? 'amber' : hue < 195 ? 'teal' : hue < 255 ? 'blue' : hue < 290 ? 'purple' : 'pink';
+}
+
 function hueFamily(color) {
   if (typeof color !== 'string') return null;
   const key = color.toLowerCase();
@@ -338,7 +356,10 @@ function svgPrimitive(tag) {
       attrs.fill = `var(--dl-ink-${fill})`;
     } else if (fill) {
       const opacity = Number(props.fillOpacity ?? 1);
-      if (opacity >= 0.5) {
+      const lum = hexLuminance(props.fill);
+      if (opacity >= 0.5 && lum != null && 1.05 / (lum + 0.05) < 2.5) {
+        // A light, bright fill (amber-400, yellow…) carries dark labels: keep it as authored.
+      } else if (opacity >= 0.5) {
         attrs.fill = `var(--dl-diagram-${fill})`;
         attrs['fill-opacity'] = Math.max(0.8, opacity);
       } else if (opacity <= 0.45 && ['rect', 'circle', 'ellipse'].includes(tag)) {
@@ -346,6 +367,14 @@ function svgPrimitive(tag) {
         // A tint, not a fill: labels sit on it, so keep it light enough for body text.
         if (opacity > 0.3) attrs['fill-opacity'] = 0.3;
       }
+    }
+    const pastel = !fill && !paint && pastelFamily(props.fill);
+    if (pastel && ['rect', 'circle', 'ellipse', 'polygon', 'path'].includes(tag)) {
+      // Pastel background (#fee2e2…) = a tint: theme it so dark mode gets a dark tint, not a glare.
+      // Opaque, like the authored pastel: shapes behind it (edges) must stay hidden.
+      attrs.fill = `color-mix(in srgb, var(--dl-diagram-${pastel}) 16%, var(--dl-surface))`;
+      if (props.fillOpacity != null) attrs['fill-opacity'] = props.fillOpacity;
+      attrs['data-soft-fill'] = 'true';
     }
     if (stroke) attrs.stroke = `var(--dl-ink-${stroke})`;
     // Stroked shape without a fill = outline (slots, rings, frames), not a solid currentColor block.
