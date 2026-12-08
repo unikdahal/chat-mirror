@@ -261,7 +261,8 @@ function addBox(repo, locked) {
 
 function indexPage(entries, { locked = false, titleVault = null } = {}) {
   const cards = entries
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0))
+    // Chats given an explicit --order come first, in that order; the rest newest first.
+    .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || (b.updated || 0) - (a.updated || 0))
     .map(
       (e) => `<a class="cm-card" href="c/${esc(e.slug)}/index.html" data-chat-id="${esc(e.id)}" data-turns="${e.turns}" data-search="${esc((e.title + ' ' + e.preview).toLowerCase())}">
   <div class="cm-card-title">${esc(e.title)}</div>
@@ -424,6 +425,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
       preview: password ? '' : firstLine(firstUser?.blocks.find((b) => b.type === 'markdown')?.text || '', 160),
       created: chat.created,
       updated: chat.updated,
+      order: chat.order,
       model: password ? '' : chat.model,
       prompts: chat.turns.filter((x) => x.role === 'user').length,
       widgets: page.widgets.length,

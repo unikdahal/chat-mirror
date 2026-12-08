@@ -2,6 +2,7 @@
 // chat-mirror — export shared ChatGPT conversations to a static site.
 //
 //   chat-mirror add <share-link | conversation.json> [...more]   fetch + archive into chats/
+//                   [--title "Display name"] [--order N]          (one chat) library name / position
 //   chat-mirror build [--out site] [--password ...]                render chats/ into a static site
 //   chat-mirror serve [--port 4173] [--out site]                   preview the built site locally
 //   chat-mirror list                                               list archived chats
@@ -26,11 +27,13 @@ function flag(name, fallback) {
 }
 
 const usage = () => {
-  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 10).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 11).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 };
 
 async function cmdAdd(inputs) {
   const chatsDir = flag('chats', 'chats');
+  const title = flag('title');
+  const order = flag('order');
   if (!inputs.length) {
     // Also accept links from stdin / a links file so CI can pass several at once.
     console.error('Usage: chat-mirror add <share-link | file.json> [...]');
@@ -43,6 +46,8 @@ async function cmdAdd(inputs) {
       const locked = !!process.env.CHAT_MIRROR_PASSWORD;
       const { payload, sourceUrl } = await loadConversation(input, { log: (m) => !locked && console.log(m) });
       const chat = normalizeShare(payload, { sourceUrl });
+      if (title) chat.title = title;
+      if (order !== undefined && Number.isFinite(+order)) chat.order = +order;
       const images = await embedImages(chat, { log: (m) => !locked && console.log(m) });
       if (images.total) console.log(`  images: ${images.embedded}/${images.total} embedded`);
       const { slug, file } = saveChat(chat, chatsDir);

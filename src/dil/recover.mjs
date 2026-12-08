@@ -142,3 +142,103 @@ export function restoreLiteralBraces(code, source) {
   });
   return { code: next, restored };
 }
+
+const BINDINGS = 'const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});';
+
+/** Compile one `{@body …}` statement the way ChatGPT's DIL compiler does. Returns { names, js } or null. */
+function compileBodyStatement(stmt) {
+  let m = stmt.match(/^(const|let)\s+\[\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*DIL\.useState\(([\s\S]*)\)$/);
+  if (m) {
+    const [, kind, value, setter, init] = m;
+    return { names: [value, setter], js: `${kind} [${value},${setter}]=DIL.useState(${init.trim() || 'undefined'},{key:${JSON.stringify(value)}})` };
+  }
+  m = stmt.match(/^(const|let)\s+([A-Za-z_$][\w$]*)\s*=([\s\S]+)$/);
+  if (m) return { names: [m[2]], js: `${m[1]} ${m[2]}=__dilSafe(()=>(${m[3].trim()}),undefined)` };
+  m = stmt.match(/^(const|let)\s+(\[[^\]=]*\]|\{[^}=]*\})\s*=([\s\S]+)$/);
+  if (m) {
+    const names = m[2].slice(1, -1).split(/[\s,:]+/).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+    return { names, js: `${m[1]} ${m[2]}=__dilSafe(()=>(${m[3].trim()}),${m[2][0] === '[' ? '[]' : '{}'})` };
+  }
+  return null;
+}
+
+function syntaxOk(js) {
+  try {
+    // eslint-disable-next-line no-new-func
+    new Function('DIL', '__dil', '__dilSafe', js);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Where `name`'s compiled declaration starts (line start), or -1. */
+function declarationAt(code, name) {
+  const m = new RegExp(`(?:const|let|var)\\s+(?:\\[[^\\]]*?)?\\b${name.replace(/\$/g, '\\$')}\\b`).exec(code);
+  return m ? m.index : -1;
+}
+
+/**
+ * ChatGPT's compiler sometimes drops `{@body …}` statements wholesale (one DSA widget lost
+ * all 62: every state variable undefined, every control dead). Recompile each missing
+ * statement from the message source in the compiler's own shape — state with a key,
+ * everything else wrapped in __dilSafe — and put it back in source order.
+ * @returns {{ code: string, recovered: string[] }}
+ */
+export function recoverDroppedBody(code, source) {
+  const recovered = [];
+  if (!code || !source || !source.includes('{@body')) return { code, recovered };
+  const anchor = 'const __dilConstants=DIL.useConstants();';
+  const at = code.indexOf(anchor);
+  if (at < 0) return { code, recovered };
+  const top = code.indexOf(BINDINGS, at) === at + anchor.length ? at + anchor.length + BINDINGS.length : at + anchor.length;
+
+  const stmts = [];
+  for (const m of source.matchAll(/\{@body\s/g)) {
+    const block = scanBalanced(source, m.index);
+    if (!block) continue;
+    const text = block.text.slice(block.text.indexOf('@body') + 5, -1).trim().replace(/;\s*$/, '');
+    const c = compileBodyStatement(text);
+    if (!c || !c.names.length) continue;
+    c.present = c.names.some((n) => declares(code, n));
+    stmts.push(c);
+  }
+  const missing = stmts.filter((s) => !s.present && syntaxOk(s.js));
+  if (!missing.length) return { code, recovered };
+
+  // Insert each missing statement before the next statement (in source order) that the
+  // compiler did keep; with none left, at the top of the component body.
+  const inserts = new Map(); // position -> [js]
+  for (let i = 0; i < stmts.length; i++) {
+    const s = stmts[i];
+    if (!missing.includes(s)) continue;
+    let pos = -1;
+    for (let k = i + 1; k < stmts.length && pos < 0; k++) {
+      if (!stmts[k].present) continue;
+      const p = declarationAt(code.slice(top), stmts[k].names[0]);
+      if (p >= 0) pos = top + p;
+    }
+    if (pos < 0) {
+      // after the last kept statement before this one, else the top
+      pos = top;
+      for (let k = i - 1; k >= 0; k--) {
+        if (!stmts[k].present) continue;
+        const p = declarationAt(code.slice(top), stmts[k].names[0]);
+        if (p >= 0) {
+          const eol = code.indexOf('\n', top + p);
+          if (eol >= 0) pos = eol + 1;
+          break;
+        }
+      }
+    }
+    if (!inserts.has(pos)) inserts.set(pos, []);
+    inserts.get(pos).push(s.js);
+    recovered.push(...s.names);
+  }
+  let next = code;
+  for (const pos of [...inserts.keys()].sort((a, b) => b - a)) {
+    next = `${next.slice(0, pos)}\n${inserts.get(pos).join(';\n')};\n${next.slice(pos)}`;
+  }
+  if (!syntaxOk(next)) return { code, recovered: [] };
+  return { code: next, recovered };
+}

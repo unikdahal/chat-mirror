@@ -50,3 +50,27 @@ test('ignores names that only appear as property keys, member access or text', (
   const c = `${head}const o={questions:1};return [o.questions,"questions"]}))`;
   assert.deepEqual(recoverDroppedDeclarations(c, '', '{@body const questions=[1,2]}').recovered, []);
 });
+
+import { recoverDroppedBody } from '../src/dil/recover.mjs';
+
+test('recompiles a wholesale-dropped @body block in source order', () => {
+  const bind = 'const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui?.modelDataBindings??{});';
+  const c = `${head}${bind}return __dil.jsx("text",null,__dilSafe(()=>(label),null))}))`;
+  const src = '{@body const [n,setN]=DIL.useState(2)}\n{@body const items=[1,2,3]}\n{@body const label=`${n} of ${items.length}`}\n<text>{label}</text>';
+  const out = recoverDroppedBody(c, src);
+  assert.deepEqual(out.recovered, ['n', 'setN', 'items', 'label']);
+  assert.ok(out.code.includes('const [n,setN]=DIL.useState(2,{key:"n"})'));
+  assert.ok(out.code.indexOf('const items') < out.code.indexOf('const label'));
+  let state;
+  const DIL = { useConstants: () => ({}), useAppData: () => ({}), useState: (v) => [v, (x) => (state = x)], render: (el) => el };
+  const __dil = { jsx: (t, p, ...k) => (typeof t === 'function' ? t(p) : k) };
+  const rendered = new Function('DIL', '__dil', `function __dilSafe(f,d){try{return f()}catch{return d}}\nreturn ${out.code}`)(DIL, __dil);
+  assert.deepEqual(rendered, ['2 of 3']);
+});
+
+test('inserts a single dropped statement before the next kept one', () => {
+  const c = `${head}\nconst [a,setA]=DIL.useState(1,{key:"a"})\nconst c=__dilSafe(()=>(b+1),undefined)\nreturn c}))`;
+  const out = recoverDroppedBody(c, '{@body const [a,setA]=DIL.useState(1)}{@body const b=a*10}{@body const c=b+1}');
+  assert.deepEqual(out.recovered, ['b']);
+  assert.ok(out.code.indexOf('const b=') > out.code.indexOf('const [a') && out.code.indexOf('const b=') < out.code.indexOf('const c='));
+});
