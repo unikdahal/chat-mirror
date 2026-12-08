@@ -24,7 +24,7 @@ Result for the sample chat: 20 MB JSON → 0.67 MB gzipped page, first paint ≈
 
 | Where you are | Do this |
 |---|---|
-| **Office (no chatgpt.com)** | Open your library site → paste the share link into **Add a chat** → submit the pre-filled GitHub issue. The workflow fetches the chat from GitHub's servers, archives it, rebuilds, and closes the issue with a link. |
+| **Office (no chatgpt.com)** | Open your library site → paste the share link into **Add a chat** → submit the pre-filled GitHub issue. The workflow fetches the chat from GitHub's servers, archives it, rebuilds, opens the new chat in a headless browser (every answer, widget and image), and closes the issue with a link. If that check finds a broken widget, the chat is still published but the issue stays open with a ⚠️ report (`node tools/smoke.mjs <site> <slug>` runs the same check locally). |
 | Office, alternative | GitHub → Actions → **Publish chats** → Run workflow → paste link(s). |
 | Phone | ChatGPT app → Share → Copy link → paste into the library's **Add a chat** box. |
 | Home machine | `npm run add -- <share link>` then `git push`. |

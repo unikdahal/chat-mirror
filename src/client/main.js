@@ -335,6 +335,7 @@ async function unlockWith(form, kdf, open) {
     }
   }
   document.querySelector('[data-unlocking]')?.setAttribute('hidden', '');
+  document.documentElement.classList.remove('cm-auto');
   if (!form) return;
   form.hidden = false;
   form.querySelector('input[name=pw]')?.focus();
@@ -381,6 +382,7 @@ function revealTitles(map) {
   const href = document.querySelector('.cm-continue-card')?.getAttribute('href');
   const card = href && document.querySelector(`.cm-card[href="${href}"] .cm-card-title`);
   if (cont && card) cont.textContent = card.textContent;
+  document.documentElement.classList.remove('cm-auto');
 }
 
 async function setupIndexVault() {
@@ -389,6 +391,16 @@ async function setupIndexVault() {
   const kdf = JSON.parse(vaultEl.textContent);
   if (stalePage(kdf)) return;
   site.locked = true;
+  // The inline bootstrap already decrypted (and showed) the titles with the remembered key?
+  const early = await window.__cmEarly;
+  if (early?.map) {
+    site.key = early.key;
+    try {
+      sessionStorage.setItem(TITLES_KEY, JSON.stringify(early.map));
+    } catch {}
+    revealTitles(early.map);
+    return;
+  }
   await unlockWith(document.querySelector('[data-index-unlock]'), kdf, async (key) => {
     const map = JSON.parse(await loadChunk(kdf.chunk, { key, aad: kdf.aad }));
     site.key = key;
@@ -402,7 +414,7 @@ async function setupIndexVault() {
 async function setupLock() {
   // The inline bootstrap already opened the chat with the remembered key?
   const early = await window.__cmEarly;
-  if (early) {
+  if (early?.warm) {
     Object.assign(site, { locked: true, slug: early.slug, key: early.key });
     boot(adoptWarm(early.warm));
     return true;
@@ -451,12 +463,18 @@ function boot(first = site.locked ? [] : warmFirstAnswers()) {
   setupLibrary();
   const main = document.querySelector('[data-chat]');
   if (main) {
-    setupProgress(main.dataset.chat);
     const headings = setupHeadings(main.dataset.chat);
     setupActions();
     setupShortcuts(headings);
     setupNotes(main.dataset.chat);
-    precacheChat();
+    // Prerendered on hover (speculation rules): the reader may never open it, so no
+    // "resume" toast, reading progress or whole-chat download until it is shown.
+    const shown = () => {
+      setupProgress(main.dataset.chat);
+      precacheChat();
+    };
+    if (document.prerendering) document.addEventListener('prerenderingchange', shown, { once: true });
+    else shown();
   }
   performance.mark('cm:booted');
 }

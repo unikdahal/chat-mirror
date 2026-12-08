@@ -88,7 +88,7 @@ function layout({ title, description = '', rel, body, bodyClass = '', extraHead 
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230d9488'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<script>try{var t=localStorage.getItem('cm-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>try{var t=localStorage.getItem('cm-theme');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('cm-key'))document.documentElement.classList.add('cm-auto')}catch(e){}</script>
 ${earlyHead}
 <link rel="stylesheet" href="${rel}assets/katex/katex.min.css">
 <link rel="stylesheet" href="${rel}assets/app.${assetVersion}.css">
@@ -290,6 +290,9 @@ function addBox(repo, locked) {
 </form>`;
 }
 
+/** Chrome: prerender a link once it is hovered (~200 ms), so the click shows a ready page. */
+const speculate = (selector) => `<script type="speculationrules">${JSON.stringify({ prerender: [{ where: { selector_matches: selector }, eagerness: 'moderate' }] })}</script>`;
+
 function indexPage(entries, { locked = false, titleVault = null } = {}) {
   const cards = entries
     // Chats given an explicit --order come first, in that order; the rest newest first.
@@ -307,7 +310,8 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     title: 'Chat library',
     rel: '',
     bodyClass: 'cm-index',
-    extraHead: titleVault ? '<link rel="preload" href="titles.bin" as="fetch" crossorigin="anonymous">' : '',
+    extraHead: (titleVault ? '<link rel="preload" href="titles.bin" as="fetch" crossorigin="anonymous">' : '') + speculate('a.cm-card, a.cm-continue-card'),
+    earlyHead: titleVault ? earlyScript(titleVault, './', 'titles') : '',
     body: `<header class="cm-top"><div class="cm-top-title"><h1>Chat library</h1><div class="cm-meta">${entries.length} conversation${entries.length === 1 ? '' : 's'}</div></div><button class="cm-icon-btn" type="button" aria-label="Toggle theme" data-toggle-theme>${ICON.sun}</button><button class="cm-icon-btn" type="button" aria-label="Settings" data-open-settings>${ICON.settings}</button></header>
 <main class="cm-library">
   <section class="cm-continue" hidden></section>
@@ -458,6 +462,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     const preload = [password && 'frame.bin', first && `t/${first}.${ext}`]
       .filter(Boolean)
       .map((u) => `<link rel="preload" href="${u}" as="fetch" crossorigin="anonymous">`)
+      .concat(speculate('a[aria-label="All chats"]'))
       .join('\n');
     let html;
     if (password) {

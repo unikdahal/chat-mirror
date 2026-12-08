@@ -26,29 +26,48 @@ export async function encryptHtml(plaintext, password) {
 }
 
 // Runs inline at the top of <head> (before the stylesheets, which would block it), so a
-// reader whose key is remembered sees the chat without waiting for app.js: remembered key
-// (IndexedDB, same slot as client/vault.js) → decrypt the frame → swap the body in → then
-// start the preloaded answer chunks. app.js adopts the key and chunk promises via
-// window.__cmEarly. Anything unusual (no key, session-only key from an old session, wrong
-// key) → null, and app.js does the full path.
-export function earlyScript(meta, rel) {
-  return `<script>window.__cmEarly=(async()=>{try{
-const m=${JSON.stringify({ slug: meta.slug, salt: meta.salt, iter: meta.iter })};
+// reader whose key is remembered sees the page without waiting for app.js: remembered key
+// (IndexedDB, same slot as client/vault.js) → decrypt → swap in. kind 'chat': decrypt the
+// frame, swap the body in, start the preloaded answer chunks; 'titles' (library): decrypt
+// and show the card titles. app.js adopts the result via window.__cmEarly.
+// No key at all → show the password form at once (no app.js wait). Anything unusual
+// (session-only key from an old session, wrong key, network) → null: app.js does the full path.
+// localStorage 'cm-key' is a hint, no secret: "a key is probably remembered" → the head
+// script hides placeholder titles (html.cm-auto) instead of flashing "Locked chat".
+export function earlyScript(meta, rel, kind = 'chat') {
+  return `<script>window.__cmEarly=(async()=>{
+const H=document.documentElement,m=${JSON.stringify({ slug: meta.slug || '', salt: meta.salt, iter: meta.iter })};
 const root=new URL(${JSON.stringify(rel)},location.href).pathname;
-const db=await new Promise((ok,no)=>{const r=indexedDB.open('chat-mirror',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-const e=await new Promise((ok,no)=>{const r=db.transaction('keys').objectStore('keys').get(root+'|'+m.salt+'|'+m.iter);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-db.close();
-if(!e||!e.key||(e.session&&!sessionStorage.getItem('cm-session')))return null;
-performance.mark('cm:key');
+const ready=()=>document.readyState!=='loading'||new Promise((r)=>document.addEventListener('readystatechange',r,{once:true}));
+let e=null;
+try{const db=await new Promise((ok,no)=>{const r=indexedDB.open('chat-mirror',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+e=await new Promise((ok,no)=>{const r=db.transaction('keys').objectStore('keys').get(root+'|'+m.salt+'|'+m.iter);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+db.close()}catch(x){return null}
+if(!e||!e.key||(e.session&&!sessionStorage.getItem('cm-session'))){try{
+localStorage.removeItem('cm-key');
+if(!localStorage.getItem('cm-pw:'+root)){await ready();H.classList.remove('cm-auto');
+document.querySelector('[data-unlocking]')?.setAttribute('hidden','');
+for(const f of document.querySelectorAll('[data-unlock],[data-index-unlock]'))f.hidden=false}}catch(x){}
+return null}
+try{localStorage.setItem('cm-key','1')}catch(x){}
+try{performance.mark('cm:key');
 const te=new TextEncoder();
-const open=(n)=>fetch(n+'.bin',{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
-const f=JSON.parse(await open('frame'));
-if(document.readyState==='loading')await new Promise((r)=>document.addEventListener('readystatechange',r,{once:true}));
+const open=(n,a)=>fetch(n+'.bin',{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(a||m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+${
+  kind === 'titles'
+    ? `const map=JSON.parse(await open('titles','titles'));
+await ready();
+for(const c of document.querySelectorAll('.cm-card[data-chat-id]')){const t=map[c.dataset.chatId];if(!t)continue;c.querySelector('.cm-card-title').textContent=t.title;const p=c.querySelector('.cm-card-preview');if(p)p.textContent=t.preview||''}
+H.classList.remove('cm-auto');
+return{key:e.key,map}`
+    : `const f=JSON.parse(await open('frame'));
+await ready();
 performance.mark('cm:frame');
 document.body.classList.remove('cm-locked');document.body.innerHTML=f.body;document.title=f.title;
 const warm={};
 for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.bin$/,'');(warm[n]=open(n)).catch(()=>{})}
-return{key:e.key,slug:m.slug,warm}}catch(x){return null}})();</script>`.replace(/\n/g, '');
+return{key:e.key,slug:m.slug,warm}`
+}}catch(x){return null}})();</script>`.replace(/\n/g, '');
 }
 
 export function lockScreen(meta, chatId = '') {

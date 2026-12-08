@@ -10,6 +10,13 @@ const DB = 'chat-mirror';
 const STORE = 'keys';
 const SESSION_MARK = 'cm-session';
 const siteRoot = new URL('../', import.meta.url).pathname;
+// Hint for the inline head script (no secret): a key is probably remembered.
+const hint = (on) => {
+  try {
+    if (on) localStorage.setItem('cm-key', '1');
+    else localStorage.removeItem('cm-key');
+  } catch {}
+};
 const LEGACY_PW = `cm-pw:${siteRoot}`;
 
 function idb() {
@@ -63,7 +70,10 @@ export async function rememberedKey(kdf) {
     const entry = await idbDo('readonly', (s) => s.get(slotOf(kdf)));
     if (entry?.key) {
       if (entry.session && !sessionStorage.getItem(SESSION_MARK)) await forgetKey(kdf);
-      else return (memoKey = entry.key);
+      else {
+        hint(true);
+        return (memoKey = entry.key);
+      }
     }
   } catch {}
   let legacy = null;
@@ -96,11 +106,13 @@ export async function storeKey(key, kdf, remember) {
   try {
     if (!remember) sessionStorage.setItem(SESSION_MARK, '1');
     await idbDo('readwrite', (s) => s.put({ key, session: !remember }, slotOf(kdf)));
+    hint(true);
   } catch {}
 }
 
 export async function forgetKey(kdf) {
   memoKey = null;
+  hint(false);
   try {
     await idbDo('readwrite', (s) => s.delete(slotOf(kdf)));
   } catch {}

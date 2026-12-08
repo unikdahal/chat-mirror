@@ -77,10 +77,46 @@ jobs:
             git push
           fi
 
+      - name: Which chats to smoke-test
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Every chat this run fetched (from the add log), or the chats changed by the
+          # pushed commits (a local `npm run add` + push).
+          files=""
+          if [ -f add.log ]; then
+            files="$(grep -oE 'chats/[^ ]+\.json\.(enc|gz)' add.log | sed -E 's#^.*(chats/)#\1#' || true)"
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
+            git fetch --depth=1 origin "$BEFORE" 2>/dev/null && files="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- chats || true)"
+          fi
+          slugs=""
+          for f in $files; do
+            case "$f" in chats/*.json.enc|chats/*.json.gz) ;; *) continue ;; esac
+            [ -f "$f" ] || continue # deleted
+            s="${f#chats/}"; s="${s%.json.enc}"; s="${s%.json.gz}"
+            case " $slugs " in *" $s "*) ;; *) slugs="$slugs $s" ;; esac
+          done
+          echo "slugs=$slugs" >> "$GITHUB_OUTPUT"
+          echo "Chats to test: $(echo $slugs | wc -w)"
+
       - name: Build site
         env:
           CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
         run: node bin/chat-mirror.mjs build --out site
+
+      - name: Smoke-test new chats in a browser
+        id: smoke
+        if: steps.changed.outputs.slugs != ''
+        continue-on-error: true # a broken widget should not keep the rest of the chat offline
+        env:
+          SLUGS: ${{ steps.changed.outputs.slugs }}
+          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+          SMOKE_SUMMARY: smoke.md
+        run: |
+          npx playwright install --with-deps chromium
+          # shellcheck disable=SC2086
+          node tools/smoke.mjs site $SLUGS
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -92,10 +128,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ job.status }}
+          SMOKE: ${{ steps.smoke.outcome }}
         run: |
           site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
-          if [ "$OUTCOME" = "success" ]; then
-            gh issue close "${{ github.event.issue.number }}" --comment "Archived ✅ — live in ~1 min at $site"
+          report="$( [ -f smoke.md ] && printf '\n\nBrowser check:\n%s' "$(cat smoke.md)" )"
+          if [ "$OUTCOME" = "success" ] && [ "$SMOKE" = "failure" ]; then
+            # Published (text is readable) but something is broken: leave the issue open as a to-do.
+            gh issue comment "${{ github.event.issue.number }}" --body "Published, but the browser check found problems ⚠️ — live in ~1 min at $site$report"
+          elif [ "$OUTCOME" = "success" ]; then
+            gh issue close "${{ github.event.issue.number }}" --comment "Archived ✅ — live in ~1 min at $site$report"
           else
             gh issue comment "${{ github.event.issue.number }}" --body "Failed ❌ — see the workflow log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi

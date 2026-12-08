@@ -236,7 +236,14 @@ a {
 @media (max-width: 640px) {
   .cm-answer[data-partial] { min-block-size: calc(var(--cm-est, 1200) * 1.22px); }
 }
-.cm-unlocking { color: var(--cm-muted, #6b7280); text-align: center; margin-top: 30vh; }
+.cm-unlocking { color: var(--cm-muted, #6b7280); text-align: center; margin-top: 30vh; animation: cm-late 0.2s 0.6s both; }
+/* Only if opening is slow: a remembered key usually opens the chat before this shows. */
+@keyframes cm-late { from { opacity: 0; } }
+/* Author display rules beat the UA [hidden] rule: without this the "hidden" form painted. */
+.cm-lock-card[hidden], .cm-index-unlock[hidden], .cm-unlocking[hidden] { display: none; }
+/* Key probably remembered: no "Locked chat" placeholders before the real titles (2 s fallback). */
+.cm-auto .cm-card-title, .cm-auto .cm-card-preview, .cm-auto .cm-continue { visibility: hidden; animation: cm-show 0s 2s forwards; }
+@keyframes cm-show { to { visibility: visible; } }
 .cm-user {
   display: flex;
   justify-content: flex-end;
