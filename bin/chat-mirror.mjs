@@ -14,7 +14,7 @@ import path from 'node:path';
 import { loadConversation } from '../src/fetch.mjs';
 import { normalizeShare } from '../src/normalize.mjs';
 import { embedImages } from '../src/images.mjs';
-import { listChats, readChat, saveChat } from '../src/store.mjs';
+import { listChats, previousChat, readChat, saveChat } from '../src/store.mjs';
 
 const [, , cmd, ...rest] = process.argv;
 
@@ -46,8 +46,12 @@ async function cmdAdd(inputs) {
       const locked = !!process.env.CHAT_MIRROR_PASSWORD;
       const { payload, sourceUrl } = await loadConversation(input, { log: (m) => !locked && console.log(m) });
       const chat = normalizeShare(payload, { sourceUrl });
+      // Re-adding (e.g. after the chat grew in ChatGPT) keeps the library name and position.
+      const prev = previousChat(chat.id, chatsDir);
       if (title) chat.title = title;
+      else if (prev?.title) chat.title = prev.title;
       if (order !== undefined && Number.isFinite(+order)) chat.order = +order;
+      else if (prev?.order !== undefined) chat.order = prev.order;
       const images = await embedImages(chat, { log: (m) => !locked && console.log(m) });
       if (images.total) console.log(`  images: ${images.embedded}/${images.total} embedded`);
       const { slug, file } = saveChat(chat, chatsDir);

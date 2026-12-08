@@ -49,6 +49,20 @@ function decrypt(buf, pw) {
 // Encrypted archives hide the title, so the file name is just the id prefix.
 const fileFor = (chat, dir, enc) => path.join(dir, enc ? `chat-${String(chat.id).slice(0, 8)}.json.enc` : `${slugify(chat.title, chat.id)}.json.gz`);
 
+/** The archived copy of a conversation, if any (to keep its library title and order on re-add). */
+export function previousChat(id, dir = CHATS_DIR) {
+  if (!fs.existsSync(dir)) return null;
+  const short = String(id).slice(0, 8);
+  for (const f of fs.readdirSync(dir)) {
+    if (!(f.endsWith(`-${short}.json.gz`) || f === `chat-${short}.json.enc`)) continue;
+    try {
+      const c = readChat(path.join(dir, f));
+      if (c.id === id) return c;
+    } catch {}
+  }
+  return null;
+}
+
 export function saveChat(chat, dir = CHATS_DIR) {
   fs.mkdirSync(dir, { recursive: true });
   const pw = password();

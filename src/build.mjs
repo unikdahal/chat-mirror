@@ -462,7 +462,6 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     const preload = [password && 'frame.bin', first && `t/${first}.${ext}`]
       .filter(Boolean)
       .map((u) => `<link rel="preload" href="${u}" as="fetch" crossorigin="anonymous">`)
-      .concat(speculate('a[aria-label="All chats"]'))
       .join('\n');
     let html;
     if (password) {

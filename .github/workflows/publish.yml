@@ -16,6 +16,11 @@ on:
         description: 'ChatGPT share link(s), separated by spaces or commas. Leave empty to just rebuild.'
         required: false
         default: ''
+      check:
+        description: 'Also open every archived chat in a browser and report broken widgets.'
+        type: boolean
+        required: false
+        default: false
   issues:
     types: [opened]
 
@@ -85,7 +90,9 @@ jobs:
           # Every chat this run fetched (from the add log), or the chats changed by the
           # pushed commits (a local `npm run add` + push).
           files=""
-          if [ -f add.log ]; then
+          if [ "${{ inputs.check }}" = "true" ]; then
+            files="$(ls chats/*.json.enc chats/*.json.gz 2>/dev/null || true)"
+          elif [ -f add.log ]; then
             files="$(grep -oE 'chats/[^ ]+\.json\.(enc|gz)' add.log | sed -E 's#^.*(chats/)#\1#' || true)"
           elif [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
             git fetch --depth=1 origin "$BEFORE" 2>/dev/null && files="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- chats || true)"
