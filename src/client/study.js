@@ -51,6 +51,8 @@ function chats() {
   return out;
 }
 
+const keyboard = () => globalThis.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+
 const chatLink = (base, turn, find) => `${base}index.html${find ? `?find=${encodeURIComponent(find.slice(0, 80))}` : ''}${turn ? `#${turn}` : ''}`;
 
 /* ====================================================================== */
@@ -142,7 +144,7 @@ export function setupLibrarySearch() {
   const input = document.querySelector('[data-filter]');
   const list = chats();
   if (!input || !list.size) return;
-  input.placeholder = 'Search titles and inside every chat…  ( / )';
+  input.placeholder = `Search titles and inside every chat…${keyboard() ? '  ( / )' : ''}`;
   const box = el('section', { class: 'cm-hits', hidden: true, 'aria-live': 'polite', 'aria-label': 'Matches inside chats' });
   input.after(box);
 
@@ -430,6 +432,10 @@ export function setupReview() {
       return;
     }
     const parts = [notes && `${notes} highlight${notes === 1 ? '' : 's'}`, cards.length - notes && `${cards.length - notes} flashcards`, `${learned} learned`, st.today && `${st.today} reviewed today`, st.days > 1 && `${st.days}-day streak`].filter(Boolean);
+    // Due per chat (same rules as the whole deck), for "review just this chat".
+    const byChat = [...list]
+      .map(([id, c]) => [id, c, dueCards(cards.filter((x) => x.chatId === id), srs).length])
+      .filter(([, , n]) => n);
     strip.replaceChildren(
       el(
         'div',
@@ -439,8 +445,11 @@ export function setupReview() {
           { type: 'button', class: 'cm-study-card', 'data-review': true, disabled: !due.length },
           el('span', { class: 'cm-continue-k' }, 'Review'),
           el('span', { class: 'cm-study-big' }, due.length ? `${due.length} card${due.length === 1 ? '' : 's'} due` : 'All caught up'),
-          el('span', { class: 'cm-continue-meta' }, parts.join(' · ') + (due.length ? ' · press r' : ''))
+          el('span', { class: 'cm-continue-meta' }, parts.join(' · ') + (due.length && keyboard() ? ' · press r' : ''))
         ),
+        byChat.length > 1
+          ? el('div', { class: 'cm-study-chats', role: 'group', 'aria-label': 'Review one chat' }, ...byChat.map(([id, c, n]) => el('button', { type: 'button', class: 'cm-study-chip', 'data-review-chat': id }, el('span', {}, c.title), el('b', {}, String(n)))))
+          : null,
         toggle
       )
     );
@@ -451,7 +460,10 @@ export function setupReview() {
       paint();
     });
   paint();
-  refresh();
+  // Arrived from a chat's "Review this chat": start once its flashcards are in.
+  const asked = new URLSearchParams(location.search).get('review');
+  if (asked) history.replaceState(null, '', location.pathname + location.hash);
+  refresh().then(() => asked && list.has(asked) && start(asked));
   document.addEventListener('cm:unlocked', refresh); // locked library: the key arrived
   addEventListener('storage', (e) => (e.key === SRS || e.key === LOG || e.key?.startsWith('cm-notes:')) && paint());
   strip.addEventListener('change', (e) => {
@@ -459,16 +471,27 @@ export function setupReview() {
     ls.set(PREFS, { ...prefs(), flashcards: e.target.checked });
     paint();
   });
-  const start = () => {
-    const queue = dueCards(all(), ls.get(SRS, {}));
+  const start = (chatId) => {
+    const queue = dueCards(all().filter((c) => !chatId || c.chatId === chatId), ls.get(SRS, {}));
     if (queue.length) openReview(queue, paint);
+    else if (chatId) toast('Nothing to review in this chat right now');
   };
-  strip.addEventListener('click', (e) => e.target.closest('[data-review]') && start());
+  strip.addEventListener('click', (e) => {
+    const one = e.target.closest('[data-review-chat]');
+    if (one) start(one.dataset.reviewChat);
+    else if (e.target.closest('[data-review]')) start();
+  });
   document.addEventListener('keydown', (e) => {
     const a = document.activeElement;
     if (e.key !== 'r' || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(a?.tagName) || document.querySelector('.cm-review')) return;
     start();
   });
+}
+
+function toast(msg) {
+  const t = el('div', { class: 'cm-toast is-in', role: 'status' }, el('span', {}, msg));
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2200);
 }
 
 function openReview(queue, done) {

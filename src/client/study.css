@@ -284,3 +284,44 @@
   color: var(--cm-accent);
   font-weight: 600;
 }
+
+.cm-study-chats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cm-study-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-bg);
+  color: var(--cm-fg);
+  cursor: pointer;
+}
+.cm-study-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 28ch;
+}
+.cm-study-chip b {
+  font-size: 12px;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--cm-accent) 18%, var(--cm-bg));
+  color: var(--cm-accent);
+}
+.cm-study-chip:hover {
+  border-color: color-mix(in srgb, var(--cm-accent) 50%, var(--cm-border));
+}
+a.cm-set-action {
+  text-decoration: none;
+  box-sizing: border-box;
+}

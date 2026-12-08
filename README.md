@@ -24,7 +24,7 @@ Result for the sample chat: 20 MB JSON → 0.67 MB gzipped page, first paint ≈
 
 | Where you are | Do this |
 |---|---|
-| **Office (no chatgpt.com)** | Open your library site → paste one or more share links into **Add chats** → submit the pre-filled GitHub issue. The workflow fetches the chat from GitHub's servers, archives it, rebuilds, opens the new chat in a headless browser (every answer, widget and image), and closes the issue with a link. The site goes live as soon as it is built; the browser check runs alongside the deploy, not before it. If that check finds a broken widget, the chat is still published but the issue stays open with a ⚠️ report (`node tools/smoke.mjs <site> <slug>` runs the same check locally). |
+| **Office (no chatgpt.com)** | Open your library site → paste one or more share links into **Add chats** → submit the pre-filled GitHub issue. The library then shows *Publishing…* and reloads by itself when the chat is live. The workflow fetches the chat from GitHub's servers, archives it, rebuilds, opens the new chat in a headless browser (every answer, widget and image), and closes the issue with a link. The site goes live as soon as it is built; the browser check runs alongside the deploy, not before it. If that check finds a broken widget, the chat is still published but the issue stays open with a ⚠️ report (`node tools/smoke.mjs <site> <slug>` runs the same check locally). |
 | Office, alternative | GitHub → Actions → **Publish chats** → Run workflow → paste link(s). |
 | Phone (Android) | Install the library (browser menu → *Install app*), then ChatGPT app → Share → **Chats**: the library opens with the link filled in; tap **Add**. |
 | Phone (any) | ChatGPT app → Share → Copy link → paste into the library's **Add chats** box. |
@@ -47,6 +47,12 @@ Result for the sample chat: 20 MB JSON → 0.67 MB gzipped page, first paint ≈
   reveals, `1`–`4` rates (Again / Hard / Good / Easy). Spaced repetition schedules the next
   review (10 min … days … months); 20 new cards a day. **Open in chat** jumps to the passage.
   The schedule is part of Settings → Export / Import, like notes.
+- **Flashcards from your chats** join the deck automatically: every flashcard deck
+  ChatGPT made in a chat (deduped) — your highlights come first among new cards; a
+  checkbox leaves them out. The strip shows reviews today and your day streak.
+- **One chat at a time**: a chip per chat with cards due, or Settings → *Review this
+  chat's cards* on any chat page.
+- **Search all chats from inside a chat**: the last entry of the in-chat search (`/`).
 
 ## Reading features
 

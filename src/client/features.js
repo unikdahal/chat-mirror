@@ -545,6 +545,7 @@ export function setupSettings() {
     el('hr'),
     ...(isChat
       ? [
+          el('a', { class: 'cm-set-action', href: `../../index.html?review=${encodeURIComponent(document.querySelector('[data-chat]').dataset.chat)}` }, 'Review this chat’s cards  →'),
           el('button', { type: 'button', class: 'cm-set-action', 'data-do': 'md' }, 'Download chat as Markdown'),
           el('button', { type: 'button', class: 'cm-set-action', 'data-do': 'print' }, 'Print / save as PDF'),
         ]

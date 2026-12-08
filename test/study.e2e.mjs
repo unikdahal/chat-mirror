@@ -114,6 +114,22 @@ try {
     check((await page.locator('.cm-review-where').innerText()).includes('Session 1 flashcards'), `${tag} deck named`);
     await page.keyboard.press('3');
     await page.keyboard.press('Escape');
+    // Review one chat: chips per chat, and the chat page's "Review this chat" link.
+    const chips = page.locator('[data-review-chat]');
+    check((await chips.count()) === 2, `${tag} a review chip per chat with due cards`);
+    await page.locator('[data-review-chat]', { hasText: 'Routing refresher' }).click();
+    check((await page.locator('.cm-review-where').innerText()).startsWith('Routing refresher'), `${tag} chip reviews only that chat`);
+    await page.keyboard.press('Escape');
+    const otherId = await page.locator('.cm-card', { hasText: 'Routing refresher' }).getAttribute('data-chat-id');
+    const otherHref = await page.locator('.cm-card', { hasText: 'Routing refresher' }).getAttribute('href');
+    await page.goto(base + otherHref, { waitUntil: 'load' });
+    await page.click('[data-open-settings]');
+    const reviewLink = page.locator('.cm-settings a.cm-set-action', { hasText: 'Review this chat' });
+    check((await reviewLink.getAttribute('href')).endsWith(`index.html?review=${otherId}`), `${tag} chat settings link to its review`);
+    await reviewLink.click();
+    await page.locator('.cm-review-card').waitFor({ timeout: 10000 });
+    check((await page.locator('.cm-review-where').innerText()).startsWith('Routing refresher'), `${tag} ?review= starts that chat's review`);
+    await page.keyboard.press('Escape');
     await page.evaluate(() => localStorage.setItem('cm-review-prefs', JSON.stringify({ flashcards: false })));
     await page.screenshot({ path: path.join(OUT, '..', `study-${phone ? 'phone' : 'desktop'}.png`) }).catch(() => {});
 
