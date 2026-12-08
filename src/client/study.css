@@ -250,3 +250,37 @@
 .cm-review-a.is-flash {
   color: var(--cm-fg);
 }
+
+/* ---- publishing status after "Add chats" ---- */
+.cm-publishing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -8px 0 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  background: color-mix(in srgb, var(--cm-accent) 10%, var(--cm-bg));
+  border: 1px solid color-mix(in srgb, var(--cm-accent) 30%, var(--cm-border));
+}
+.cm-publishing a {
+  color: var(--cm-accent);
+}
+.cm-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--cm-accent) 25%, transparent);
+  border-top-color: var(--cm-accent);
+  animation: cm-spin 0.8s linear infinite;
+}
+@keyframes cm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.cm-palette-all .cm-palette-text {
+  color: var(--cm-accent);
+  font-weight: 600;
+}

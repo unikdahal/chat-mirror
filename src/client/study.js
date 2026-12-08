@@ -219,6 +219,14 @@ export function setupLibrarySearch() {
       })
     );
   };
+  // Arrived from a chat's search ("Search all chats for …"): run it here.
+  const asked = new URLSearchParams(location.search).get('q');
+  if (asked) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    input.value = asked;
+    input.dispatchEvent(new Event('input')); // title filter
+    run();
+  }
   let timer = 0;
   input.addEventListener('input', () => {
     clearTimeout(timer);

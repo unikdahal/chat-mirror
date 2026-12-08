@@ -127,6 +127,39 @@ try {
     await page.keyboard.press('r');
     const open = await page.locator('.cm-review-open').getAttribute('href');
     check(open.startsWith(new URL(chatUrl).pathname.slice(1)) && open.includes('?find=') && open.endsWith('#t1'), `${tag} review card links into its chat`);
+    // In-chat search → "Search all chats" → the library runs the same search.
+    await page.goto(chatUrl, { waitUntil: 'load' });
+    await page.keyboard.press('/');
+    await page.locator('.cm-palette-input').fill('broadcast addresses');
+    const all = page.locator('.cm-palette-all');
+    await all.waitFor({ timeout: 15000 });
+    await all.click();
+    await page.waitForURL((u) => !u.pathname.includes('/c/'), { timeout: 10000 });
+    check((await page.locator('[data-filter]').inputValue()) === 'broadcast addresses', `${tag} library search prefilled from chat`);
+    check(await page.locator('.cm-hit').first().waitFor({ timeout: 10000 }).then(() => true, () => false), `${tag} library shows hits for it`);
+
+    // After "Add chats": a publishing note, and the library reloads once build.json changes.
+    if (!phone) {
+      const buildFile = path.join(OUT, 'build.json');
+      const original = fs.readFileSync(buildFile, 'utf8');
+      await page.evaluate(() => {
+        const live = Object.fromEntries([...document.querySelectorAll('.cm-card[data-chat-id]')].map((c) => [c.dataset.chatId, c.dataset.v]));
+        localStorage.setItem('cm-pending-add', JSON.stringify({ at: Date.now() - 65000, n: 1, live }));
+      });
+      await page.goto(base, { waitUntil: 'load' });
+      const note = page.locator('.cm-publishing');
+      check(/Publishing your chat… .*\(1 min so far\)/.test(await note.innerText()), `${tag} publishing note shown`);
+      try {
+        const b = JSON.parse(original);
+        b.chats['00000000-new0-chat-0000-000000000000'] = 'x';
+        fs.writeFileSync(buildFile, JSON.stringify(b));
+        const reloaded = await page.waitForEvent('load', { timeout: 20000 }).then(() => true, () => false);
+        check(reloaded, `${tag} library reloads when the chat is live`);
+        check((await page.evaluate(() => localStorage.getItem('cm-pending-add'))) === 'null', `${tag} pending add cleared`);
+      } finally {
+        fs.writeFileSync(buildFile, original);
+      }
+    }
     await ctx.close();
   }
   check(errors.length === 0, `no page errors ${errors.slice(0, 3).join(' | ')}`);

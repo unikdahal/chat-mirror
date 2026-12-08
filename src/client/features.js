@@ -111,7 +111,12 @@ export function setupSearch() {
         )
       )
     );
-    if (!results.length) list.append(el('li', { class: 'cm-palette-empty' }, 'No matches'));
+    if (!results.length) list.append(el('li', { class: 'cm-palette-empty' }, 'No matches in this chat'));
+    if (q) {
+      // Last entry: the same search across the whole library.
+      results.push({ all: true, q: input.value.trim() });
+      list.append(el('li', { class: 'cm-palette-item cm-palette-all', role: 'option', 'data-i': results.length - 1 }, el('span', { class: 'cm-palette-kind' }, '⌕'), el('span', { class: 'cm-palette-text' }, `Search all chats for “${input.value.trim()}”`)));
+    }
     mark();
   };
   const mark = () => {
@@ -125,6 +130,10 @@ export function setupSearch() {
   const go = (i) => {
     const r = results[i];
     if (!r) return;
+    if (r.all) {
+      location.href = new URL(`../../index.html?q=${encodeURIComponent(r.q)}`, location.href).href;
+      return;
+    }
     close();
     r.n.scrollIntoView({ block: 'center' });
     flash(r.n);
@@ -729,6 +738,54 @@ async function sealLink(link, pw) {
   return `cmlink1.${b64(salt)}.${b64(iv)}.${b64(ct)}`;
 }
 
+/** Chats on this library page: id -> content version. */
+const liveVersions = () => Object.fromEntries([...document.querySelectorAll('.cm-card[data-chat-id]')].map((c) => [c.dataset.chatId, c.dataset.v || '']));
+
+/**
+ * After "Add chats": show that publishing is under way, and reload the library once the
+ * new (or updated) chat is live — by polling this site's own build.json, nothing else.
+ */
+function watchPublish() {
+  const pending = ls.get('cm-pending-add', null);
+  const box = document.querySelector('[data-add]');
+  if (!pending || !box) return;
+  const LIMIT = 20 * 60e3;
+  let note = document.querySelector('.cm-publishing');
+  if (!note) {
+    note = el('div', { class: 'cm-publishing', role: 'status' });
+    box.after(note);
+  }
+  const what = pending.n > 1 ? `${pending.n} chats` : 'your chat';
+  const changed = (live) => Object.entries(live).some(([id, v]) => pending.live[id] !== v);
+  // Already on a page built after it was published?
+  if (changed(liveVersions())) {
+    ls.set('cm-pending-add', null);
+    note.replaceChildren(el('span', {}, `✓ Published ${what}.`));
+    setTimeout(() => note.remove(), 6000);
+    return;
+  }
+  const tick = async () => {
+    const age = Date.now() - pending.at;
+    if (age > LIMIT) {
+      ls.set('cm-pending-add', null);
+      note.replaceChildren(el('span', {}, 'Still not published after 20 minutes. '), el('a', { href: `https://github.com/${box.dataset.repo}/issues`, target: '_blank', rel: 'noopener' }, 'Check the issue on GitHub'));
+      return;
+    }
+    note.replaceChildren(el('span', { class: 'cm-spinner', 'aria-hidden': 'true' }), el('span', {}, `Publishing ${what}… usually 1–2 minutes after you submit the issue (${Math.round(age / 60e3)} min so far). This page updates by itself.`));
+    try {
+      const live = (await (await fetch('build.json', { cache: 'no-store' })).json()).chats || {};
+      if (changed(live)) {
+        ls.set('cm-pending-add', null);
+        note.replaceChildren(el('span', {}, `✓ Published ${what} — loading…`));
+        setTimeout(() => location.reload(), 800);
+        return;
+      }
+    } catch {}
+    setTimeout(tick, document.hidden ? 30000 : 12000);
+  };
+  tick();
+}
+
 const SHARE_RE = /https?:\/\/(?:chatgpt\.com|chat\.openai\.com)\/share\/(?:e\/)?[0-9a-f-]{36}/gi;
 
 function setupAddBox() {
@@ -767,14 +824,17 @@ function setupAddBox() {
     const title = links.length > 1 ? `Add ${links.length} chats` : 'Add chat';
     // Open synchronously-ish: some browsers block popups after await, so fall back to same tab.
     const url = `https://github.com/${form.dataset.repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+    ls.set('cm-pending-add', { at: Date.now(), n: links.length, live: liveVersions() });
     if (!window.open(url, '_blank', 'noopener')) location.href = url;
     form.reset();
+    watchPublish();
     toast(`Submit the issue on GitHub — ${links.length > 1 ? 'the chats appear' : 'the chat appears'} here in a minute or two`);
   });
 }
 
 export function setupLibrary() {
   setupAddBox();
+  watchPublish();
   const cards = [...document.querySelectorAll('.cm-card[data-chat-id]')];
   if (!cards.length) return;
   const info = cards.map((c) => {

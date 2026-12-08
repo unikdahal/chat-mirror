@@ -561,6 +561,8 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     titleVault = { ...KDF, chunk: 'titles.bin', aad: 'titles' };
   }
   fs.writeFileSync(path.join(out, 'index.html'), indexPage(entries, { locked: !!password, titleVault }));
+  // What is live: the library polls this after "Add chats" to know when a chat is published.
+  fs.writeFileSync(path.join(out, 'build.json'), JSON.stringify({ at: Date.now(), chats: Object.fromEntries(entries.map((e) => [e.id, e.v])) }));
   writePwa(out, entries);
   log(`Built ${entries.length} chat(s) into ${out}/ in ${Date.now() - t0} ms`);
   return entries;
