@@ -58,9 +58,14 @@ try {
 
   // bookmark via heading tool
   const h = page.locator('.cm-assistant .dl-title').filter({ hasText: 'Session 2' }).first();
-  await h.scrollIntoViewIfNeeded();
-  await h.hover();
-  await page.locator('.cm-htools .cm-hbtn-bm').click();
+  // (Answers loading nearby can shift the page and hide the hover toolbar: hover again.)
+  const bm = page.locator('.cm-htools .cm-hbtn-bm');
+  for (let i = 0; i < 5 && !(await bm.isVisible()); i++) {
+    await h.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(250);
+    await h.hover();
+  }
+  await bm.click();
   check(await page.locator('.cm-bookmarks:not([hidden]) li').count() === 1, 'bookmark appears in sidebar');
 
   // copy as markdown

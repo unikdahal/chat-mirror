@@ -128,6 +128,45 @@ function sessionWidget(k, topic, r, total) {
   return { code, source };
 }
 
+/** The first answer, as in real study chats: an interactive plan with a "Start Session N" per session. */
+function planWidget(sessions, r) {
+  const md = ['# Your subnetting plan'];
+  const days = [];
+  for (let k = 1; k <= sessions; k++) {
+    const topic = TOPICS[(k - 1) % TOPICS.length];
+    const blurb = `${paragraph(r, topic, 2)} Expect around 45 minutes, with drills at the end.`;
+    md.push(`## Session ${k} · Day ${k}`, `${topic}. ${blurb}`);
+    days.push(
+      jsx('title', '{size:"md"}', S(`Session ${k} · Day ${k}`)),
+      jsx(
+        'card',
+        '{gap:2}',
+        jsx('text', null, S(`${topic}. `), S(blurb)),
+        jsx('row', '{gap:2}', jsx('badge', `{color:done[${k}]?"success":"secondary"}`, `done[${k}]?"Done":"Planned"`), jsx('button', `{variant:"outline",onClick:()=>setDone({...done,[${k}]:!done[${k}]})}`, `done[${k}]?"Undo":"Mark done"`)),
+        jsx('button', `{onClick:()=>GenUI.issueNewTurn(${S(`Start Session ${k}: ${topic}`)})}`, S(`Start Session ${k}`)),
+      ),
+    );
+  }
+  const body = jsx(
+    '__dil.Fragment',
+    null,
+    jsx('title', '{size:"lg"}', '"Your subnetting plan"'),
+    jsx(
+      'card',
+      '{gap:3}',
+      jsx('row', '{gap:2}', jsx('button', '{variant:"outline",onClick:()=>setShow(!show)}', 'show?"Hide pacing":"Show pacing"'), jsx('button', '{variant:"outline",onClick:()=>setMin(30)}', '"Reset to 30 min"')),
+      jsx('slider', '{min:15,max:120,step:5,value:min,onChange:setMin,"aria-label":"Minutes per day"}'),
+      jsx('text', null, '"About "', `Math.ceil(${sessions}*45/min)`, '" days at "', 'min', '" minutes a day."'),
+      `show&&${text('Front-load the binary drills; leave routing for when masks feel automatic.')}`,
+    ),
+    ...days,
+  );
+  const code =
+    `DIL.render(__dil.jsx(()=>{const [min,setMin]=DIL.useState(30,{key:"min"});const [show,setShow]=DIL.useState(false,{key:"pace"});` +
+    `const [done,setDone]=DIL.useState({},{key:"done"});return ${body}},{key:"body:0"}))`;
+  return { code, source: md.join('\n\n') };
+}
+
 function markdownAnswer(k, topic, r) {
   return [
     `# Recap: ${topic}`,
@@ -167,7 +206,11 @@ export function makeShare({ sessions = 8, id = '6b5e7a1c-0f3d-4c2b-9a8e-1d2c3b4a
   user(`I want a ${sessions}-session study plan for subnetting. Keep it interactive.`);
   assistant({ content_type: 'thoughts', thoughts: [{ summary: 'Planning the sessions', content: 'Order topics from masks to routing.' }] });
   assistant({ content_type: 'reasoning_recap', content: 'Thought for 12s' });
-  assistant({ content_type: 'text', parts: [markdownAnswer(0, 'the study plan', r)] });
+  const plan = planWidget(sessions, r);
+  assistant(
+    { content_type: 'text', parts: [plan.source] },
+    { model_dil_v2: { code: plan.code, constants: {}, appData: { opGenui: { componentResults: {} } }, clientDefinedWidgets: {}, fallbackMarkdown: plan.source } },
+  );
   for (let k = 1; k <= sessions; k++) {
     const topic = TOPICS[(k - 1) % TOPICS.length];
     user(`Start Session ${k}: ${topic}`);
