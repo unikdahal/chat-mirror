@@ -1,21 +1,32 @@
 name: Publish chats
 
-# Three ways to add a chat, none of which need chatgpt.com access from your machine:
-#   1. Actions tab → "Publish chats" → Run workflow → paste share link(s)
-#   2. Open an issue whose body contains share link(s) (only the repo owner's issues are processed)
+# Ways to add a chat, none of which need chatgpt.com access from your machine:
+#   1. The library's "Add chats" box (or the installed app's share sheet) → submit the issue
+#   2. Actions tab → "Publish chats" → Run workflow → paste share link(s)
 #   3. Locally: `npm run add -- <link>` then git push
-# Every push to main rebuilds and redeploys the GitHub Pages site.
+# Every push to main rebuilds and redeploys the GitHub Pages site. Once a day (and on
+# demand) every archived share link is re-fetched, so chats you continue in ChatGPT
+# (Share → Update link) update here by themselves.
+#
+# Timeline of an "Add chat" issue: fetch + archive + build → deploy (site live)
+#                                                          ↘ browser check (in parallel)
+# → the issue is closed (or left open with a report) once both are done.
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'test/**', '.github/workflows/test.yml']
   workflow_dispatch:
     inputs:
       links:
         description: 'ChatGPT share link(s), separated by spaces or commas. Leave empty to just rebuild.'
         required: false
         default: ''
+      refresh:
+        description: 'Re-fetch every archived chat and publish the ones that changed.'
+        type: boolean
+        required: false
+        default: false
       check:
         description: 'Also open every archived chat in a browser and report broken widgets.'
         type: boolean
@@ -23,6 +34,8 @@ on:
         default: false
   issues:
     types: [opened]
+  schedule:
+    - cron: '37 0 * * *' # daily, 06:07 IST
 
 permissions:
   contents: write
@@ -38,6 +51,9 @@ jobs:
   build:
     if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
+    outputs:
+      slugs: ${{ steps.changed.outputs.slugs }}
+      publish: ${{ steps.gate.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +62,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' # the runner's Chrome is used when a browser is needed
 
       - name: Collect links
         id: links
@@ -71,8 +89,18 @@ jobs:
           # shellcheck disable=SC2086
           node bin/chat-mirror.mjs add $LINKS 2>&1 | tee add.log
 
+      - name: Refresh archived chats
+        id: refresh
+        if: github.event_name == 'schedule' || inputs.refresh
+        continue-on-error: true # a chat that can no longer be fetched keeps its archive
+        env:
+          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+        run: |
+          set -o pipefail
+          node bin/chat-mirror.mjs refresh 2>&1 | tee -a add.log
+
       - name: Commit archived chats
-        if: steps.links.outputs.links != ''
+        if: steps.links.outputs.links != '' || steps.refresh.outcome != 'skipped'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -82,8 +110,19 @@ jobs:
             git push
           fi
 
+      - name: Publish this run?
+        id: gate
+        # A scheduled refresh that found nothing new has nothing to deploy.
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.refresh.outputs.changed || '0' }}" = "0" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"; echo "Nothing changed."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Which chats to smoke-test
         id: changed
+        if: steps.gate.outputs.publish == 'true'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
@@ -108,48 +147,21 @@ jobs:
           echo "Chats to test: $(echo $slugs | wc -w)"
 
       - name: Build site
+        if: steps.gate.outputs.publish == 'true'
         env:
           CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
         run: node bin/chat-mirror.mjs build --out site
 
-      - name: Smoke-test new chats in a browser
-        id: smoke
-        if: steps.changed.outputs.slugs != ''
-        continue-on-error: true # a broken widget should not keep the rest of the chat offline
-        env:
-          SLUGS: ${{ steps.changed.outputs.slugs }}
-          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
-          SMOKE_SUMMARY: smoke.md
-        run: |
-          npx playwright install --with-deps chromium
-          # shellcheck disable=SC2086
-          node tools/smoke.mjs site $SLUGS
-
       - uses: actions/configure-pages@v5
+        if: steps.gate.outputs.publish == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.gate.outputs.publish == 'true'
         with:
           path: site
 
-      - name: Report back on the issue
-        if: always() && github.event_name == 'issues'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OUTCOME: ${{ job.status }}
-          SMOKE: ${{ steps.smoke.outcome }}
-        run: |
-          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
-          report="$( [ -f smoke.md ] && printf '\n\nBrowser check:\n%s' "$(cat smoke.md)" )"
-          if [ "$OUTCOME" = "success" ] && [ "$SMOKE" = "failure" ]; then
-            # Published (text is readable) but something is broken: leave the issue open as a to-do.
-            gh issue comment "${{ github.event.issue.number }}" --body "Published, but the browser check found problems ⚠️ — live in ~1 min at $site$report"
-          elif [ "$OUTCOME" = "success" ]; then
-            gh issue close "${{ github.event.issue.number }}" --comment "Archived ✅ — live in ~1 min at $site$report"
-          else
-            gh issue comment "${{ github.event.issue.number }}" --body "Failed ❌ — see the workflow log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          fi
-
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -157,3 +169,69 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Runs next to the deploy, so a new chat goes live without waiting for the browser check.
+  smoke:
+    needs: build
+    if: needs.build.outputs.publish == 'true' && needs.build.outputs.slugs != ''
+    runs-on: ubuntu-latest
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - run: mkdir site && tar -xf artifact.tar -C site
+      - name: Open new chats in a browser
+        id: smoke
+        env:
+          SLUGS: ${{ needs.build.outputs.slugs }}
+          CHAT_MIRROR_PASSWORD: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+          SMOKE_SUMMARY: smoke.md
+          SMOKE_CHANNEL: chrome # preinstalled on GitHub's runners: no browser download
+        run: |
+          # shellcheck disable=SC2086
+          node tools/smoke.mjs site $SLUGS
+      - name: Keep the report for the issue
+        id: report
+        if: always()
+        run: |
+          {
+            echo 'report<<CM_EOF'
+            [ -f smoke.md ] && cat smoke.md
+            echo 'CM_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: [build, deploy, smoke]
+    if: always() && github.event_name == 'issues' && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report back on the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ needs.build.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          REPORT: ${{ needs.smoke.outputs.report }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          details="$( [ -n "$REPORT" ] && printf '\n\nBrowser check:\n%s' "$REPORT" )"
+          if [ "$BUILD" = "success" ] && [ "$DEPLOY" = "success" ] && [ "$SMOKE" = "failure" ]; then
+            # Published (text is readable) but something is broken: leave the issue open as a to-do.
+            gh issue comment "$ISSUE" --body "Published, but the browser check found problems ⚠️ — live now at $site$details"
+          elif [ "$BUILD" = "success" ] && [ "$DEPLOY" = "success" ]; then
+            gh issue close "$ISSUE" --comment "Archived ✅ — live now at $site$details"
+          else
+            gh issue comment "$ISSUE" --body "Failed ❌ — see the workflow log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

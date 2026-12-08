@@ -4,7 +4,9 @@
 // `cm:turn` event, or awaits ensureTurn()/ensureAll() before it looks.
 import { loadChunk } from './vault.js';
 
-export const site = { key: null, slug: '', locked: false };
+// v: this chat's content version (build.mjs): chunk URLs carry it, so caches can keep them.
+export const site = { key: null, slug: '', locked: false, v: globalThis.document?.querySelector('meta[name=cm-build]')?.content || '' };
+export const versioned = (url, v = site.v) => (v ? `${url}?v=${v}` : url);
 
 const pending = new Map();
 
@@ -19,7 +21,7 @@ export function chunk(name, plainExt) {
     warm.delete(name);
     return p;
   }
-  return loadChunk(`${name}.${site.locked ? 'bin' : plainExt}`, { key: site.key, aad: `${site.slug}/${name}` });
+  return loadChunk(versioned(`${name}.${site.locked ? 'bin' : plainExt}`), { key: site.key, aad: `${site.slug}/${name}` });
 }
 
 /** Chunk promises started by the inline bootstrap (see EARLY in src/crypto.mjs). */
@@ -31,7 +33,7 @@ export function adoptWarm(map) {
 /** The answers the page preloads (the first one): fetch + decrypt now, alongside the frame. */
 export function warmFirstAnswers() {
   for (const link of document.querySelectorAll('link[rel=preload][href^="t/"]')) {
-    const name = link.getAttribute('href').replace(/\.(bin|html|json)$/, '');
+    const name = link.getAttribute('href').replace(/\?.*$/, '').replace(/\.(bin|html|json)$/, '');
     if (!warm.has(name)) {
       const p = chunk(name, name.endsWith('-rest') ? 'json' : 'html');
       p.catch(() => warm.delete(name));

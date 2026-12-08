@@ -29,7 +29,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, r));
 const base = `http://localhost:${server.address().port}/`;
 
-const browser = await chromium.launch(process.env.SMOKE_CHANNEL ? { channel: process.env.SMOKE_CHANNEL } : {});
+// SMOKE_CHANNEL=chrome uses an installed Chrome (CI runners have one): no browser download.
+const browser = await (process.env.SMOKE_CHANNEL ? chromium.launch({ channel: process.env.SMOKE_CHANNEL }).catch(() => chromium.launch()) : chromium.launch());
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 let errors = [];
 page.on('pageerror', (e) => errors.push(e.message));

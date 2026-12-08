@@ -140,7 +140,7 @@ export async function decryptChunk(buf, key, aad) {
 export async function loadChunk(url, { key, aad } = {}) {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  if (!url.endsWith('.bin')) return res.text();
+  if (!/\.bin(\?|$)/.test(url)) return res.text();
   if (!key) throw new Error('locked chunk without a key');
   return decryptChunk(await res.arrayBuffer(), key, aad);
 }

@@ -7,6 +7,7 @@
 //   chat-mirror serve [--port 4173] [--out site]                   preview the built site locally
 //   chat-mirror list                                               list archived chats
 //   chat-mirror remove <slug|id>                                   delete an archived chat
+//   chat-mirror refresh [--chats chats]                            re-fetch every archived share link; save the ones that changed
 //   chat-mirror rekey                                              re-encrypt archives: OLD_PASSWORD -> CHAT_MIRROR_PASSWORD
 import fs from 'node:fs';
 import http from 'node:http';
@@ -30,40 +31,90 @@ const usage = () => {
   console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 11).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 };
 
+const isLocked = () => !!process.env.CHAT_MIRROR_PASSWORD;
+const quiet = (log) => (m) => !isLocked() && log(m); // locked mode: keep links and titles out of (public) CI logs
+
+/** Everything that decides what a reader sees (not export time, not embedded image bytes). */
+function contentSignature(chat) {
+  return JSON.stringify({ title: chat.title, turns: chat.turns }, (k, v) => (k === 'src' || k === 'alts' || k === 'exportedAt' ? undefined : v));
+}
+
+/** Fetch + normalize + archive one conversation. Returns null when `ifChanged` and nothing changed. */
+async function archive(input, { chatsDir, title, order, ifChanged = false }) {
+  const { payload, sourceUrl } = await loadConversation(input, { log: quiet(console.log) });
+  const chat = normalizeShare(payload, { sourceUrl });
+  // Re-adding (e.g. after the chat grew in ChatGPT) keeps the library name and position.
+  const prev = previousChat(chat.id, chatsDir);
+  if (title) chat.title = title;
+  else if (prev?.title) chat.title = prev.title;
+  if (order !== undefined && Number.isFinite(+order)) chat.order = +order;
+  else if (prev?.order !== undefined) chat.order = prev.order;
+  if (!chat.source && prev?.source) chat.source = prev.source;
+  if (ifChanged && prev && contentSignature(prev) === contentSignature(chat)) return null;
+  const images = await embedImages(chat, { log: quiet(console.log) });
+  if (images.total) console.log(`  images: ${images.embedded}/${images.total} embedded`);
+  const { slug, file } = saveChat(chat, chatsDir);
+  const widgets = chat.turns.flatMap((t) => t.blocks).filter((b) => b.type === 'dil').length;
+  const grew = prev ? ` (+${chat.turns.length - prev.turns.length} turns)` : '';
+  console.log(`✓ ${isLocked() ? 'chat' : chat.title}  →  ${file}  (${chat.turns.length} turns, ${widgets} rich blocks)${grew}`);
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `slug=${slug}\n`);
+  return { slug, file };
+}
+
+const redact = (input, e) => `✗ ${isLocked() ? 'link' : input}: ${e.message.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>')}`;
+
 async function cmdAdd(inputs) {
   const chatsDir = flag('chats', 'chats');
   const title = flag('title');
   const order = flag('order');
   if (!inputs.length) {
-    // Also accept links from stdin / a links file so CI can pass several at once.
     console.error('Usage: chat-mirror add <share-link | file.json> [...]');
     process.exit(2);
   }
   let failed = 0;
   for (const input of inputs.flatMap((s) => s.split(/[\s,]+/)).filter(Boolean)) {
     try {
-      // In locked mode (password set) keep links and titles out of logs: CI logs of public repos are public.
-      const locked = !!process.env.CHAT_MIRROR_PASSWORD;
-      const { payload, sourceUrl } = await loadConversation(input, { log: (m) => !locked && console.log(m) });
-      const chat = normalizeShare(payload, { sourceUrl });
-      // Re-adding (e.g. after the chat grew in ChatGPT) keeps the library name and position.
-      const prev = previousChat(chat.id, chatsDir);
-      if (title) chat.title = title;
-      else if (prev?.title) chat.title = prev.title;
-      if (order !== undefined && Number.isFinite(+order)) chat.order = +order;
-      else if (prev?.order !== undefined) chat.order = prev.order;
-      const images = await embedImages(chat, { log: (m) => !locked && console.log(m) });
-      if (images.total) console.log(`  images: ${images.embedded}/${images.total} embedded`);
-      const { slug, file } = saveChat(chat, chatsDir);
-      const widgets = chat.turns.flatMap((t) => t.blocks).filter((b) => b.type === 'dil').length;
-      console.log(`✓ ${locked ? 'chat' : chat.title}  →  ${file}  (${chat.turns.length} turns, ${widgets} rich blocks)`);
-      if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `slug=${slug}\n`);
+      await archive(input, { chatsDir, title, order });
     } catch (e) {
       failed++;
-      console.error(`✗ ${process.env.CHAT_MIRROR_PASSWORD ? 'link' : input}: ${e.message.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>')}`);
+      console.error(redact(input, e));
     }
   }
   if (failed) process.exit(1);
+}
+
+/**
+ * Re-fetch every archived chat that came from a share link and save the ones whose
+ * content changed (ChatGPT → Share → "Update link" after continuing a chat). Title and
+ * library position are kept. A chat that can no longer be fetched is left as it is.
+ */
+async function cmdRefresh() {
+  const chatsDir = flag('chats', 'chats');
+  let changed = 0;
+  let failed = 0;
+  let checked = 0;
+  for (const { file } of listChats(chatsDir)) {
+    let source;
+    try {
+      source = readChat(file).source;
+    } catch (e) {
+      console.error(`✗ ${file}: ${e.message}`);
+      failed++;
+      continue;
+    }
+    if (!/^https:\/\/chatgpt\.com\/share\//.test(source || '')) continue;
+    checked++;
+    try {
+      if (await archive(source, { chatsDir, ifChanged: true })) changed++;
+      else console.log(`= ${file} unchanged`);
+    } catch (e) {
+      failed++;
+      console.error(redact(source, e));
+    }
+    await new Promise((r) => setTimeout(r, 1500)); // be gentle with chatgpt.com
+  }
+  console.log(`Refreshed ${checked} chat(s): ${changed} changed, ${failed} failed`);
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
 }
 
 async function cmdBuild() {
@@ -131,6 +182,9 @@ switch (cmd) {
     break;
   case 'add':
     await cmdAdd(rest);
+    break;
+  case 'refresh':
+    await cmdRefresh();
     break;
   case 'build':
     await cmdBuild();

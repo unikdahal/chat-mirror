@@ -1,5 +1,5 @@
 // Reader features layered on top of the server-rendered chat page.
-import { site, chunk, ensureAll, ensureThrough } from './turns.js';
+import { site, chunk, ensureAll, ensureThrough, versioned } from './turns.js';
 import { sealWithKey } from './vault.js';
 const ls = {
   get(k, d) {
@@ -293,7 +293,7 @@ export function precacheChat() {
     bin ? 'chat.bin' : 'chat.md',
     ...(bin ? ['frame.bin'] : []),
   ];
-  const urls = [location.href.split('#')[0], ...names.map((n) => new URL(n, location.href).href)];
+  const urls = [location.href.split(/[?#]/)[0], ...names.map((n) => new URL(versioned(n), location.href).href)];
   const send = () => navigator.serviceWorker.controller?.postMessage({ type: 'precache', urls });
   // Wait a little: the answers being read come first on a slow link.
   const idle = (f) => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(f) : f()), 4000);
@@ -729,31 +729,47 @@ async function sealLink(link, pw) {
   return `cmlink1.${b64(salt)}.${b64(iv)}.${b64(ct)}`;
 }
 
+const SHARE_RE = /https?:\/\/(?:chatgpt\.com|chat\.openai\.com)\/share\/(?:e\/)?[0-9a-f-]{36}/gi;
+
 function setupAddBox() {
   const form = document.querySelector('[data-add]');
   if (!form) return;
+  // Arrived through the installed app's share sheet: fill the box in, one tap to submit.
+  const params = new URLSearchParams(location.search);
+  const shared = ['share_url', 'share_text', 'share_title'].map((k) => params.get(k) || '').join(' ');
+  if (shared.trim()) {
+    history.replaceState(null, '', location.pathname);
+    const links = [...new Set(shared.match(SHARE_RE) || [])];
+    if (links.length) {
+      form.link.value = links.join(' ');
+      form.scrollIntoView({ block: 'center' });
+      form.querySelector('button[type=submit]')?.focus();
+      toast(`Tap Add to publish ${links.length > 1 ? `${links.length} chats` : 'this chat'}`, 4000);
+    } else toast('No ChatGPT share link in what was shared', 4000);
+  }
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const link = form.link.value.trim();
-    if (!/\/share\/(e\/)?[0-9a-f-]{36}/i.test(link)) {
+    const links = [...new Set(form.link.value.match(SHARE_RE) || [])];
+    if (!links.length) {
       toast('That does not look like a share link (…/share/<id>)');
       return;
     }
-    let body = link;
+    let body = links.join('\n');
     if (form.hasAttribute('data-locked')) {
       // Sealed with the remembered site key (no password prompt); else ask for the password.
-      if (site.key) body = await sealWithKey(link, site.key);
+      if (site.key) body = (await Promise.all(links.map((l) => sealWithKey(l, site.key)))).join('\n');
       else {
-        const pw = prompt('Site password (used to encrypt the link before it goes into a public GitHub issue):');
+        const pw = prompt('Site password (used to encrypt the links before they go into a public GitHub issue):');
         if (!pw) return;
-        body = await sealLink(link, pw);
+        body = (await Promise.all(links.map((l) => sealLink(l, pw)))).join('\n');
       }
     }
+    const title = links.length > 1 ? `Add ${links.length} chats` : 'Add chat';
     // Open synchronously-ish: some browsers block popups after await, so fall back to same tab.
-    const url = `https://github.com/${form.dataset.repo}/issues/new?title=${encodeURIComponent('Add chat')}&body=${encodeURIComponent(body)}`;
+    const url = `https://github.com/${form.dataset.repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
     if (!window.open(url, '_blank', 'noopener')) location.href = url;
     form.reset();
-    toast('Submit the issue on GitHub — the chat appears here in ~2 min');
+    toast(`Submit the issue on GitHub — ${links.length > 1 ? 'the chats appear' : 'the chat appears'} here in a minute or two`);
   });
 }
 

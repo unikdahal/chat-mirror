@@ -37,7 +37,7 @@ export async function encryptHtml(plaintext, password) {
 export function earlyScript(meta, rel, kind = 'chat') {
   return `<script>window.__cmEarly=(async()=>{
 const H=document.documentElement,m=${JSON.stringify({ slug: meta.slug || '', salt: meta.salt, iter: meta.iter })};
-const root=new URL(${JSON.stringify(rel)},location.href).pathname;
+const root=new URL(${JSON.stringify(rel)},location.href).pathname,V=(document.querySelector('meta[name=cm-build]')||{}).content;
 const ready=()=>document.readyState!=='loading'||new Promise((r)=>document.addEventListener('readystatechange',r,{once:true}));
 let e=null;
 try{const db=await new Promise((ok,no)=>{const r=indexedDB.open('chat-mirror',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -52,7 +52,7 @@ return null}
 try{localStorage.setItem('cm-key','1')}catch(x){}
 try{performance.mark('cm:key');
 const te=new TextEncoder();
-const open=(n,a)=>fetch(n+'.bin',{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(a||m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+const open=(n,a)=>fetch(n+'.bin'+(V&&!a?'?v='+V:''),{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(a||m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
 ${
   kind === 'titles'
     ? `const map=JSON.parse(await open('titles','titles'));
@@ -65,7 +65,7 @@ await ready();
 performance.mark('cm:frame');
 document.body.classList.remove('cm-locked');document.body.innerHTML=f.body;document.title=f.title;
 const warm={};
-for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.bin$/,'');(warm[n]=open(n)).catch(()=>{})}
+for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.bin(\\?.*)?$/,'');(warm[n]=open(n)).catch(()=>{})}
 return{key:e.key,slug:m.slug,warm}`
 }}catch(x){return null}})();</script>`.replace(/\n/g, '');
 }

@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { renderToString } from 'preact-render-to-string';
 import { buildDil } from './dil/host.js';
@@ -71,11 +72,17 @@ const ICON = {
   up: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
 };
 
-// Build version in the app's file names. New pages must never run with the previous
-// build's app.js/app.css: GitHub Pages lets browsers cache files for 10 minutes, and the
-// previous service worker serves assets cache-first ignoring query strings. (Plain
-// app.js/app.css are kept for a page from the previous build, which then reloads.)
+// Version of the app in its file names: a hash of the bundle, so it changes only when the
+// app does (a deploy that just adds a chat keeps every reader's cached app and offline
+// chats). New pages never run with another build's app.js/app.css. (Plain app.js/app.css
+// are kept for a page from an older build, which then reloads.)
 let assetVersion = '';
+
+const hash = (parts, key) => {
+  const h = key ? crypto.createHmac('sha256', key) : crypto.createHash('sha256');
+  for (const p of parts) h.update(String(p)).update('\0');
+  return h.digest('base64url').slice(0, 12);
+};
 
 function layout({ title, description = '', rel, body, bodyClass = '', extraHead = '', earlyHead = '' }) {
   return `<!doctype html>
@@ -285,8 +292,8 @@ function detectRepo() {
 function addBox(repo, locked) {
   if (!repo) return '';
   return `<form class="cm-add" data-add data-repo="${esc(repo)}"${locked ? ' data-locked' : ''}>
-  <div class="cm-add-text"><strong>Add a chat</strong><span>Paste a ChatGPT share link. GitHub fetches it for you and publishes it here in ~2 minutes — your network never touches chatgpt.com.</span></div>
-  <div class="cm-add-row"><input type="url" name="link" required placeholder="https://chatgpt.com/share/…" aria-label="ChatGPT share link" autocomplete="off"><button type="submit">Add</button></div>
+  <div class="cm-add-text"><strong>Add chats</strong><span>Paste one or more ChatGPT share links. GitHub fetches them for you and publishes them here in a minute or two — your network never touches chatgpt.com. Chats you continue in ChatGPT update here by themselves once you press Share → Update link.</span></div>
+  <div class="cm-add-row"><input type="text" inputmode="url" name="link" required placeholder="https://chatgpt.com/share/…  (several: separate with spaces)" aria-label="ChatGPT share links" autocomplete="off"><button type="submit">Add</button></div>
 </form>`;
 }
 
@@ -298,7 +305,7 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     // Chats given an explicit --order come first, in that order; the rest newest first.
     .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || (b.updated || 0) - (a.updated || 0))
     .map(
-      (e) => `<a class="cm-card" href="c/${esc(e.slug)}/index.html" data-chat-id="${esc(e.id)}" data-turns="${e.turns}" data-search="${esc((e.title + ' ' + e.preview).toLowerCase())}">
+      (e) => `<a class="cm-card" href="c/${esc(e.slug)}/index.html" data-chat-id="${esc(e.id)}" data-v="${esc(e.v)}" data-turns="${e.turns}" data-search="${esc((e.title + ' ' + e.preview).toLowerCase())}">
   <div class="cm-card-title">${esc(e.title)}</div>
   <div class="cm-card-progress" hidden><span></span></div>
   <div class="cm-card-preview">${esc(e.preview)}</div>
@@ -314,6 +321,7 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     earlyHead: titleVault ? earlyScript(titleVault, './', 'titles') : '',
     body: `<header class="cm-top"><div class="cm-top-title"><h1>Chat library</h1><div class="cm-meta">${entries.length} conversation${entries.length === 1 ? '' : 's'}</div></div><button class="cm-icon-btn" type="button" aria-label="Toggle theme" data-toggle-theme>${ICON.sun}</button><button class="cm-icon-btn" type="button" aria-label="Settings" data-open-settings>${ICON.settings}</button></header>
 <main class="cm-library">
+  <input class="cm-search" type="search" placeholder="Search chats…" aria-label="Search chats" data-filter>
   <section class="cm-continue" hidden></section>
   ${
     titleVault
@@ -327,7 +335,6 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
       : ''
   }
   ${addBox(detectRepo(), locked)}
-  <input class="cm-search" type="search" placeholder="Filter chats…" aria-label="Filter chats" data-filter>
   <div class="cm-grid">${cards || '<p class="cm-muted">No chats yet. Run <code>npm run add -- &lt;share link&gt;</code>.</p>'}</div>
 </main>`,
   });
@@ -382,12 +389,20 @@ async function bundleClient(outDir, { minify = true, widgetCodes = [] } = {}) {
     legalComments: 'none',
     logLevel: 'warning',
   });
-  const css = ['src/client/app.css', 'src/dil/theme.css', 'src/render/markdown.css', 'src/client/notes.css']
+  const css = ['src/client/app.css', 'src/dil/theme.css', 'src/render/markdown.css', 'src/client/notes.css', 'src/client/study.css']
     .map((f) => path.join(ROOT, f))
     .filter((f) => fs.existsSync(f))
     .map((f) => fs.readFileSync(f, 'utf8'))
     .join('\n');
   const { code } = await esbuild.transform(css, { loader: 'css', minify });
+  const assets = path.join(outDir, 'assets');
+  const chunkDir = path.join(assets, 'chunks');
+  assetVersion = hash([
+    fs.readFileSync(path.join(assets, 'app.js')),
+    code,
+    ...(fs.existsSync(chunkDir) ? fs.readdirSync(chunkDir).sort() : []),
+    fs.readFileSync(path.join(ROOT, 'src/client/sw.js')),
+  ]).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
   fs.writeFileSync(path.join(outDir, 'assets/app.css'), code);
   fs.writeFileSync(path.join(outDir, `assets/app.${assetVersion}.css`), code);
   fs.copyFileSync(path.join(outDir, 'assets/app.js'), path.join(outDir, `assets/app.${assetVersion}.js`));
@@ -414,6 +429,8 @@ function writePwa(out, entries) {
       background_color: '#ffffff',
       theme_color: '#0d9488',
       icons: [{ src: icon, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+      // Installed app (Android): ChatGPT → Share → Chats opens the library with the link filled in.
+      share_target: { action: './index.html', method: 'GET', params: { title: 'share_title', text: 'share_text', url: 'share_url' } },
     })
   );
   // Cache version changes with every build so stale pages get replaced.
@@ -426,7 +443,6 @@ function writePwa(out, entries) {
  */
 export async function buildSite({ out = 'site', chatsDir = 'chats', password = process.env.CHAT_MIRROR_PASSWORD || '', log = console.log } = {}) {
   const t0 = Date.now();
-  assetVersion = t0.toString(36);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(out, '.nojekyll'), '');
@@ -449,6 +465,11 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     // Each piece is its own file: the page shows the first answer without downloading
     // (or decrypting, or laying out) the other 20 answers and their widgets.
     const key = password && siteKey(password);
+    // Content version of this chat: its chunk URLs carry `?v=`, so they are immutable for
+    // the browser and the service worker (cached once, kept across deploys until the chat
+    // itself changes). Keyed by the site key on locked sites: it reveals nothing.
+    const frame = password ? JSON.stringify({ body: page.body, title: page.title }) : '';
+    const v = hash([page.body, frame, ...Object.entries(page.answers).flat(), ...page.widgets.map((w) => JSON.stringify(w)), JSON.stringify(page.markdown), page.chatMd], key || undefined);
     const put = (name, ext, text) =>
       fs.writeFileSync(path.join(dir, `${name}.${password ? 'bin' : ext}`), password ? seal(text, key, `${slug}/${name}`) : text);
     for (const [n, answer] of Object.entries(page.answers)) put(`t/${n}`, n.endsWith('-rest') ? 'json' : 'html', answer);
@@ -461,20 +482,22 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     const ext = password ? 'bin' : first?.endsWith('-rest') ? 'json' : 'html';
     const preload = [password && 'frame.bin', first && `t/${first}.${ext}`]
       .filter(Boolean)
-      .map((u) => `<link rel="preload" href="${u}" as="fetch" crossorigin="anonymous">`)
+      .map((u) => `<link rel="preload" href="${u}?v=${v}" as="fetch" crossorigin="anonymous">`)
       .join('\n');
+    const meta = `<meta name="cm-build" content="${v}">`;
     let html;
     if (password) {
-      put('frame', 'json', JSON.stringify({ body: page.body, title: page.title }));
-      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen({ ...KDF, slug }, chat.id), bodyClass: 'cm-locked', extraHead: preload, earlyHead: earlyScript({ ...KDF, slug }, '../../') });
+      put('frame', 'json', frame);
+      html = layout({ title: 'Locked chat', rel: '../../', body: lockScreen({ ...KDF, slug }, chat.id), bodyClass: 'cm-locked', extraHead: preload, earlyHead: meta + earlyScript({ ...KDF, slug }, '../../') });
     } else {
-      html = layout({ title: page.title, rel: '../../', body: page.body, description: `Archived conversation: ${page.title}`, extraHead: preload });
+      html = layout({ title: page.title, rel: '../../', body: page.body, description: `Archived conversation: ${page.title}`, extraHead: preload, earlyHead: meta });
     }
     fs.writeFileSync(path.join(dir, 'index.html'), html);
     for (const w of page.warnings) log(`  ! ${slug}: ${w}`);
     const firstUser = chat.turns.find((x) => x.role === 'user');
     entries.push({
       slug,
+      v,
       id: chat.id,
       turns: chat.turns.length,
       title: password ? 'Locked chat' : chat.title,

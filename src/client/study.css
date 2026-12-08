@@ -1,0 +1,237 @@
+/* Library-wide search hits + spaced-repetition review (src/client/study.js). */
+
+/* ---- search inside every chat ---- */
+.cm-hits {
+  margin: -6px 0 18px;
+  display: grid;
+  gap: 12px;
+}
+.cm-hits[hidden] {
+  display: none;
+}
+.cm-hits-head {
+  font-size: 13px;
+  color: var(--cm-muted);
+}
+.cm-hits-chat {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--cm-border);
+  border-radius: 14px;
+  background: var(--cm-bg);
+}
+.cm-hits-title {
+  font-weight: 600;
+  font-size: 14.5px;
+  padding: 2px 6px 6px;
+}
+.cm-hit {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cm-hit:hover,
+.cm-hit:focus-visible {
+  background: var(--cm-surface);
+}
+.cm-hit.is-heading .cm-hit-text {
+  font-weight: 600;
+}
+.cm-hit-section {
+  font-size: 12px;
+  color: var(--cm-accent);
+  font-weight: 600;
+}
+.cm-hit-text {
+  color: var(--cm-muted);
+  overflow-wrap: anywhere;
+}
+.cm-hit mark {
+  background: color-mix(in srgb, var(--cm-hl-yellow, #f5cb5a) 55%, transparent);
+  color: var(--cm-fg);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.cm-hits-more {
+  justify-self: start;
+  margin: 4px 6px 2px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cm-accent);
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+/* arriving from a hit: the matching passage */
+::highlight(cm-find) {
+  background-color: color-mix(in srgb, var(--cm-hl-flash, #f5a136) 60%, transparent);
+  color: inherit;
+}
+.cm-found {
+  scroll-margin-top: calc(var(--cm-header-h) + 40px);
+}
+
+/* ---- review deck ---- */
+.cm-study {
+  margin-bottom: 16px;
+}
+.cm-study-card {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-surface);
+  cursor: pointer;
+}
+.cm-study-card:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--cm-accent) 50%, var(--cm-border));
+}
+.cm-study-card:disabled {
+  cursor: default;
+}
+.cm-study-card.is-empty {
+  cursor: default;
+  font-size: 14px;
+  color: var(--cm-muted);
+}
+.cm-study-big {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.cm-review {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--cm-bg) 70%, rgba(0, 0, 0, 0.35));
+  backdrop-filter: blur(6px);
+}
+.cm-review-card {
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  display: grid;
+  gap: 14px;
+  padding: 20px 22px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-bg);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
+}
+.cm-review-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--cm-muted);
+}
+.cm-review-x {
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  background: none;
+  border: 0;
+  color: var(--cm-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.cm-review-where {
+  font-size: 12.5px;
+  color: var(--cm-accent);
+  font-weight: 600;
+}
+.cm-review-q {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.35;
+}
+.cm-review-note {
+  margin: 0;
+  font-size: 15px;
+}
+.cm-review-a {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--cm-surface);
+  border-left: 4px solid var(--cm-accent);
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--cm-muted);
+  overflow-wrap: anywhere;
+}
+.cm-review-a mark {
+  color: var(--cm-faint);
+  background: var(--cm-surface-2);
+  border-radius: 4px;
+  padding: 0 4px;
+  letter-spacing: 0.1em;
+}
+.cm-review-a.is-shown mark {
+  color: var(--cm-fg);
+  letter-spacing: normal;
+  background: color-mix(in srgb, var(--cm-hl-yellow) var(--cm-hl-fill, 58%), transparent);
+}
+.cm-review-a.cm-hl-bg-green.is-shown mark { background: color-mix(in srgb, var(--cm-hl-green) var(--cm-hl-fill, 58%), transparent); }
+.cm-review-a.cm-hl-bg-blue.is-shown mark { background: color-mix(in srgb, var(--cm-hl-blue) var(--cm-hl-fill, 58%), transparent); }
+.cm-review-a.cm-hl-bg-pink.is-shown mark { background: color-mix(in srgb, var(--cm-hl-pink) var(--cm-hl-fill, 58%), transparent); }
+.cm-review-rate {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.cm-review-rate button {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-surface);
+  color: var(--cm-fg);
+  cursor: pointer;
+}
+.cm-review-rate button small {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--cm-muted);
+}
+.cm-review-rate button.is-primary {
+  background: var(--cm-accent);
+  border-color: var(--cm-accent);
+  color: var(--cm-bg);
+}
+.cm-review-rate button.is-primary small {
+  color: color-mix(in srgb, var(--cm-bg) 85%, transparent);
+}
+.cm-review-open {
+  justify-self: end;
+  font-size: 13px;
+  color: var(--cm-accent);
+  text-decoration: none;
+}
+.cm-review-card.is-done h2 {
+  margin: 0;
+}
+.cm-review-card.is-done p {
+  margin: 0;
+  color: var(--cm-muted);
+}

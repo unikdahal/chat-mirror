@@ -61,6 +61,15 @@ try {
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelector('.cm-card-title')?.textContent !== 'Locked chat', null, { timeout: 20000 });
   check(true, 'remembered password reveals titles on reload');
+  // Search inside every (encrypted) chat, then open a hit at its passage.
+  await page.fill('[data-filter]', 'broadcast addresses');
+  const hit = page.locator('.cm-hit:not(.is-heading)').first();
+  check(await hit.waitFor({ timeout: 20000 }).then(() => true, () => false), 'search finds text inside locked chats');
+  await hit.click();
+  await page.locator('.cm-thread').waitFor({ timeout: 30000 });
+  check(await page.waitForFunction(() => CSS.highlights.get('cm-find')?.size > 0, null, { timeout: 15000 }).then(() => true, () => false), 'locked hit opens at the passage');
+  await page.goto(base, { waitUntil: 'load' });
+  await page.waitForFunction(() => document.querySelector('.cm-card-title')?.textContent !== 'Locked chat', null, { timeout: 20000 });
   // Forget the remembered key (kept as a non-extractable CryptoKey in IndexedDB).
   const forget = () =>
     page.evaluate(async () => {

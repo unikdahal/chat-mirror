@@ -9,6 +9,7 @@ import { primitives, setTexLoader, setTexRenderer } from '../dil/primitives.js';
 import { site, chunk, setupTurns, ensureTurn, warmFirstAnswers, adoptWarm, isLoaded } from './turns.js';
 import { rememberedKey, keepLegacyKey, storeKey, forgetKey, deriveKey, loadChunk, session } from './vault.js';
 import { setupNotes } from './notes.js';
+import { setupLibrarySearch, setupReview, setupFind } from './study.js';
 import { setupSearch, setupProgress, setupOffline, setupHeadings, setupActions, setupSettings, setupShortcuts, setupLibrary, applyPrefs, precacheChat } from './features.js';
 
 const store = {
@@ -461,12 +462,15 @@ function boot(first = site.locked ? [] : warmFirstAnswers()) {
   setupSearch();
   setupSettings();
   setupLibrary();
+  setupLibrarySearch();
+  setupReview();
   const main = document.querySelector('[data-chat]');
   if (main) {
     const headings = setupHeadings(main.dataset.chat);
     setupActions();
     setupShortcuts(headings);
     setupNotes(main.dataset.chat);
+    setupFind();
     // Prerendered on hover (speculation rules): the reader may never open it, so no
     // "resume" toast, reading progress or whole-chat download until it is shown.
     const shown = () => {
