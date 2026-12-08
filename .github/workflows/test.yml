@@ -1,0 +1,38 @@
+name: Tests
+
+# The full suite on synthetic chats (test/fixtures/synthetic-share.mjs): no secrets,
+# no private exports. Browser checks use the Chrome that GitHub's runners ship with.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ['src/**', 'bin/**', 'test/**', 'tools/**', 'package*.json', '.github/workflows/test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [plain, locked]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm test
+        if: matrix.suite == 'plain'
+      - run: npm run test:locked
+        if: matrix.suite == 'locked'
