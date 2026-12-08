@@ -618,10 +618,17 @@ function usePersisted(key, initial) {
   return [value, set];
 }
 
+// The build collects every flashcard deck it renders (the library review deck uses them).
+let flashcardSink = null;
+export function setFlashcardSink(fn) {
+  flashcardSink = fn;
+}
+
 function LearningFlashcards({ title, cards, __resolutionId }) {
   const deck = (Array.isArray(cards) ? cards : [])
     .map((c) => (Array.isArray(c) ? { front: c[0], back: c[1] } : c))
     .filter((c) => c && (c.front != null || c.back != null));
+  flashcardSink?.({ title, deck });
   const id = `flashcards:${__resolutionId ?? title ?? ''}`;
   const [index, setIndex] = usePersisted(`${id}:index`, 0);
   const [flipped, setFlipped] = useState(false);

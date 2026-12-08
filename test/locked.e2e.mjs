@@ -53,6 +53,8 @@ try {
   await page.locator('[data-index-unlock]').waitFor({ state: 'hidden', timeout: 20000 });
   const realTitle = await page.locator('.cm-card-title').first().textContent();
   check(realTitle !== 'Locked chat' && realTitle.length > 3, `library shows real title after unlock ("${realTitle}")`);
+  const flash = await page.locator('.cm-study-opt').innerText({ timeout: 15000 }).catch(() => '');
+  check(/Include \d+ flashcards/.test(flash), `encrypted flashcards join the review deck after unlock (${flash.trim()})`);
   await page.fill('[data-filter]', realTitle.split(' ')[0].toLowerCase());
   check(await page.locator('a.cm-card:not([hidden])').count() === 1, 'title is searchable');
   await page.fill('[data-filter]', 'zzzz-no-match');

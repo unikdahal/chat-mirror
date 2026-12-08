@@ -301,9 +301,11 @@ export function findText(root, q) {
 }
 
 /* ====================================================================== */
-/* spaced repetition over highlights + notes                               */
+/* spaced repetition: your highlights + the flashcard decks in your chats  */
 
 const SRS = 'cm-srs';
+const LOG = 'cm-review-log'; // { 'YYYY-MM-DD': reviews }
+const PREFS = 'cm-review-prefs';
 const DAY = 86400e3;
 const NEW_PER_DAY = 20;
 
@@ -316,9 +318,31 @@ export function deck(known = chats()) {
     const chatId = k.slice('cm-notes:'.length);
     const chat = known.get(chatId);
     if (!chat) continue; // a chat no longer in the library
-    for (const n of ls.get(k, [])) if (n?.id && n.quote) cards.push({ ...n, chatId, chat });
+    for (const n of ls.get(k, [])) if (n?.id && n.quote) cards.push({ ...n, kind: 'note', chatId, chat });
   }
   return cards;
+}
+
+/** Flashcards ChatGPT made in your chats (collected by the build into each chat's cards chunk). */
+const flashCache = new Map(); // chatId -> promise of cards
+export function loadFlashcards(known = chats()) {
+  if (site.locked && !site.key) return Promise.resolve([]);
+  return Promise.all(
+    [...known]
+      .filter(([, c]) => c.card.hasAttribute('data-cards'))
+      .map(([chatId, c]) => {
+        if (!flashCache.has(chatId)) {
+          const p = loadChunk(versioned(`${c.base}cards.${site.locked ? 'bin' : 'json'}`, c.v), { key: site.key, aad: `${c.slug}/cards` })
+            .then((text) => JSON.parse(text).map((x, i) => ({ ...x, kind: 'flash', id: `fc:${chatId}:${x.id}`, turnId: x.turn, created: i, chatId, chat: c })))
+            .catch(() => {
+              flashCache.delete(chatId); // offline and never fetched: try again later
+              return [];
+            });
+          flashCache.set(chatId, p);
+        }
+        return flashCache.get(chatId);
+      })
+  ).then((all) => all.flat());
 }
 
 /** Next scheduling state after a rating (0 again, 1 hard, 2 good, 3 easy). SM-2, simplified. */
@@ -345,13 +369,30 @@ export function schedule(s = {}, rating, now = Date.now()) {
 
 const fmtIvl = (s) => (s.ivl === 0 ? '10 min' : s.ivl < 1.5 ? '1 day' : s.ivl < 30 ? `${Math.round(s.ivl)} days` : s.ivl < 365 ? `${Math.round(s.ivl / 30)} mo` : `${(s.ivl / 365).toFixed(1)} y`);
 
-/** Cards to review now: everything due, plus up to NEW_PER_DAY never-seen ones. */
+/** Cards to review now: everything due, plus up to NEW_PER_DAY never-seen ones (your highlights first). */
 export function dueCards(cards, srs, now = Date.now()) {
   const today = new Date(now).toDateString();
   const newToday = Object.values(srs).filter((s) => s.first && new Date(s.first).toDateString() === today).length;
   const due = cards.filter((c) => srs[c.id] && srs[c.id].due <= now).sort((a, b) => srs[a.id].due - srs[b.id].due);
-  const fresh = cards.filter((c) => !srs[c.id]).sort((a, b) => a.created - b.created).slice(0, Math.max(0, NEW_PER_DAY - newToday));
+  const fresh = cards
+    .filter((c) => !srs[c.id])
+    .sort((a, b) => (a.kind === b.kind ? a.created - b.created : a.kind === 'note' ? -1 : 1))
+    .slice(0, Math.max(0, NEW_PER_DAY - newToday));
   return [...due, ...fresh];
+}
+
+const dayKey = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA'); // local YYYY-MM-DD
+
+/** Reviews today and the run of consecutive days with reviews (today, or up to yesterday). */
+export function streak(log, now = Date.now()) {
+  let days = 0;
+  let t = now;
+  if (!log[dayKey(t)]) t -= DAY; // not reviewed yet today: the streak is still alive
+  while (log[dayKey(t)]) {
+    days++;
+    t -= DAY;
+  }
+  return { today: log[dayKey(now)] || 0, days };
 }
 
 export function setupReview() {
@@ -361,32 +402,57 @@ export function setupReview() {
   if (!anchor) return;
   const strip = el('section', { class: 'cm-study', 'aria-label': 'Review' });
   anchor.after(strip);
+  let flash = [];
+  const prefs = () => ls.get(PREFS, { flashcards: true });
+  const all = () => [...deck(list), ...(prefs().flashcards ? flash : [])];
   const paint = () => {
-    const cards = deck(list);
+    const cards = all();
     const srs = ls.get(SRS, {});
     const due = dueCards(cards, srs);
     const learned = cards.filter((c) => srs[c.id]?.reps >= 2).length;
+    const notes = cards.filter((c) => c.kind === 'note').length;
+    const st = streak(ls.get(LOG, {}));
+    const toggle = flash.length
+      ? el('label', { class: 'cm-study-opt' }, el('input', { type: 'checkbox', 'data-flash-toggle': true, checked: prefs().flashcards }), ` Include ${flash.length} flashcards from your chats`)
+      : null;
     if (!cards.length) {
       strip.replaceChildren(
-        el('div', { class: 'cm-study-card is-empty' }, el('span', { class: 'cm-continue-k' }, 'Review'), el('span', {}, 'Select text in any chat and pick a color: every highlight becomes a review card here, scheduled with spaced repetition.'))
+        el('div', { class: 'cm-study-card is-empty' }, el('span', { class: 'cm-continue-k' }, 'Review'), el('span', {}, 'Select text in any chat and pick a color: every highlight becomes a review card here, scheduled with spaced repetition.'), toggle)
       );
       return;
     }
+    const parts = [notes && `${notes} highlight${notes === 1 ? '' : 's'}`, cards.length - notes && `${cards.length - notes} flashcards`, `${learned} learned`, st.today && `${st.today} reviewed today`, st.days > 1 && `${st.days}-day streak`].filter(Boolean);
     strip.replaceChildren(
       el(
-        'button',
-        { type: 'button', class: 'cm-study-card', 'data-review': true, disabled: !due.length },
-        el('span', { class: 'cm-continue-k' }, 'Review'),
-        el('span', { class: 'cm-study-big' }, due.length ? `${due.length} card${due.length === 1 ? '' : 's'} due` : 'All caught up'),
-        el('span', { class: 'cm-continue-meta' }, `${cards.length} highlight${cards.length === 1 ? '' : 's'} · ${learned} learned${due.length ? ' · press r' : ''}`)
+        'div',
+        { class: 'cm-study-box' },
+        el(
+          'button',
+          { type: 'button', class: 'cm-study-card', 'data-review': true, disabled: !due.length },
+          el('span', { class: 'cm-continue-k' }, 'Review'),
+          el('span', { class: 'cm-study-big' }, due.length ? `${due.length} card${due.length === 1 ? '' : 's'} due` : 'All caught up'),
+          el('span', { class: 'cm-continue-meta' }, parts.join(' · ') + (due.length ? ' · press r' : ''))
+        ),
+        toggle
       )
     );
   };
+  const refresh = () =>
+    loadFlashcards(list).then((cards) => {
+      flash = cards;
+      paint();
+    });
   paint();
-  addEventListener('storage', (e) => (e.key === SRS || e.key?.startsWith('cm-notes:')) && paint());
+  refresh();
+  document.addEventListener('cm:unlocked', refresh); // locked library: the key arrived
+  addEventListener('storage', (e) => (e.key === SRS || e.key === LOG || e.key?.startsWith('cm-notes:')) && paint());
+  strip.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-flash-toggle]')) return;
+    ls.set(PREFS, { ...prefs(), flashcards: e.target.checked });
+    paint();
+  });
   const start = () => {
-    const srs = ls.get(SRS, {});
-    const queue = dueCards(deck(list), srs);
+    const queue = dueCards(all(), ls.get(SRS, {}));
     if (queue.length) openReview(queue, paint);
   };
   strip.addEventListener('click', (e) => e.target.closest('[data-review]') && start());
@@ -402,7 +468,7 @@ function openReview(queue, done) {
   let i = 0;
   let shown = false;
   let reviewed = 0;
-  const box = el('div', { class: 'cm-review', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Review highlights' });
+  const box = el('div', { class: 'cm-review', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Review' });
   const close = () => {
     box.remove();
     document.body.classList.remove('cm-noscroll');
@@ -421,20 +487,38 @@ function openReview(queue, done) {
     next.first = srs[c.id]?.first || Date.now();
     srs[c.id] = next;
     ls.set(SRS, srs);
+    const log = ls.get(LOG, {});
+    log[dayKey()] = (log[dayKey()] || 0) + 1;
+    ls.set(LOG, log);
     reviewed++;
     if (r === 0) queue.push(c); // see it again this session
     i++;
     shown = false;
     render();
   };
+  const hidden = (text) => el('mark', {}, '?'.repeat(Math.min(24, Math.max(6, Math.round(text.length / 6)))));
+  const body = (c) => {
+    if (c.kind === 'flash') {
+      return [el('h2', { class: 'cm-review-q' }, c.front), shown ? el('blockquote', { class: 'cm-review-a is-shown is-flash' }, c.back) : null];
+    }
+    const quote = c.displayQuote || c.quote;
+    const before = (c.prefix || '').replace(/\s+/g, ' ').trimStart();
+    const after = (c.suffix || '').replace(/\s+/g, ' ').trimEnd();
+    return [
+      el('h2', { class: 'cm-review-q' }, c.section || 'What did this passage say?'),
+      c.note ? el('p', { class: 'cm-review-note' }, el('strong', {}, 'Your note: '), c.note) : null,
+      el('blockquote', { class: `cm-review-a cm-hl-bg-${c.color}` + (shown ? ' is-shown' : '') }, before ? `…${before} ` : '', shown ? el('mark', {}, quote) : hidden(quote), after ? ` ${after}…` : ''),
+    ];
+  };
   const render = () => {
     if (i >= queue.length) {
+      const st = streak(ls.get(LOG, {}));
       box.replaceChildren(
         el(
           'div',
           { class: 'cm-review-card is-done' },
           el('h2', {}, 'Session complete'),
-          el('p', {}, `${reviewed} review${reviewed === 1 ? '' : 's'} done. Cards come back as they are due.`),
+          el('p', {}, `${reviewed} review${reviewed === 1 ? '' : 's'} done${st.days > 1 ? ` · ${st.days}-day streak` : ''}. Cards come back as they are due.`),
           el('div', { class: 'cm-review-rate' }, el('button', { type: 'button', class: 'is-primary', onclick: close }, 'Back to library'))
         )
       );
@@ -443,24 +527,13 @@ function openReview(queue, done) {
     }
     const c = queue[i];
     const s = srs[c.id];
-    const ctxBefore = (c.prefix || '').replace(/\s+/g, ' ').trimStart();
-    const ctxAfter = (c.suffix || '').replace(/\s+/g, ' ').trimEnd();
-    const quote = c.displayQuote || c.quote;
     box.replaceChildren(
       el(
         'div',
         { class: 'cm-review-card' },
         el('div', { class: 'cm-review-top' }, el('span', {}, `${Math.min(i + 1, queue.length)} / ${queue.length}`), el('button', { type: 'button', class: 'cm-review-x', 'aria-label': 'Close review', onclick: close }, '×')),
-        el('div', { class: 'cm-review-where' }, c.chat.title),
-        el('h2', { class: 'cm-review-q' }, c.section || 'What did this passage say?'),
-        c.note ? el('p', { class: 'cm-review-note' }, el('strong', {}, 'Your note: '), c.note) : null,
-        el(
-          'blockquote',
-          { class: `cm-review-a cm-hl-bg-${c.color}` + (shown ? ' is-shown' : '') },
-          ctxBefore ? `…${ctxBefore} ` : '',
-          el('mark', {}, shown ? quote : '?'.repeat(Math.min(24, Math.max(6, Math.round(quote.length / 6))))),
-          ctxAfter ? ` ${ctxAfter}…` : ''
-        ),
+        el('div', { class: 'cm-review-where' }, c.chat.title, c.kind === 'flash' ? ` · ${c.deck || 'Flashcards'}` : ''),
+        ...body(c),
         shown
           ? el(
               'div',
@@ -470,7 +543,7 @@ function openReview(queue, done) {
               )
             )
           : el('div', { class: 'cm-review-rate' }, el('button', { type: 'button', class: 'is-primary', onclick: () => ((shown = true), render()) }, 'Show answer', el('small', {}, 'Space'))),
-        el('a', { class: 'cm-review-open', href: chatLink(c.chat.base, c.turnId, c.quote) }, 'Open in chat →')
+        el('a', { class: 'cm-review-open', href: chatLink(c.chat.base, c.turnId, c.kind === 'flash' ? null : c.quote) }, 'Open in chat →')
       )
     );
     box.querySelector('.cm-review-rate .is-primary')?.focus();

@@ -74,8 +74,15 @@ try {
       localStorage.setItem(`cm-notes:${id}`, JSON.stringify([mk(0, 'the subnet mask', 'Worked example', 'What splits network from host?'), mk(1, 'block size', 'Common mistakes')]));
     }, chatId);
     await page.goto(base, { waitUntil: 'load' });
+    // Flashcard decks from the chats join the deck (deduped per chat; 20 new a day, highlights first).
+    const toggle = page.locator('[data-flash-toggle]');
+    await toggle.waitFor({ timeout: 10000 });
+    const label = await page.locator('.cm-study-opt').innerText();
+    check(/Include 27 flashcards/.test(label), `${tag} chat flashcards found (${label.trim()})`);
+    check((await page.locator('.cm-study-big').innerText()) === '20 cards due', `${tag} new cards capped at 20 a day`);
+    await toggle.uncheck();
     const big = await page.locator('.cm-study-big').innerText();
-    check(big === '2 cards due', `${tag} library shows due cards (${big})`);
+    check(big === '2 cards due', `${tag} library shows due highlights (${big})`);
     await page.locator('[data-review]').click();
     check(await page.locator('.cm-review-card').isVisible(), `${tag} review opens`);
     check((await page.locator('.cm-review-a mark').innerText()).startsWith('?'), `${tag} answer hidden first`);
@@ -94,6 +101,20 @@ try {
     const srs = await page.evaluate(() => JSON.parse(localStorage.getItem('cm-srs')));
     check(srs['test-0']?.ivl === 1 && srs['test-1']?.lapses === 1, `${tag} schedule saved`);
     check((await page.locator('.cm-study-big').innerText()) === 'All caught up', `${tag} nothing due after review`);
+    check((await page.locator('.cm-study-card .cm-continue-meta').innerText()).includes('3 reviewed today'), `${tag} reviews counted today`);
+
+    // A flashcard: question first, answer on Space.
+    await page.locator('[data-flash-toggle]').check();
+    await page.keyboard.press('r');
+    const q = await page.locator('.cm-review-q').innerText();
+    check(/^How many usable hosts does a \/\d+ have\?$/.test(q), `${tag} flashcard question shown ("${q}")`);
+    check((await page.locator('.cm-review-a').count()) === 0, `${tag} flashcard answer hidden`);
+    await page.keyboard.press('Space');
+    check(/^\d+$/.test(await page.locator('.cm-review-a.is-flash').innerText()), `${tag} flashcard answer revealed`);
+    check((await page.locator('.cm-review-where').innerText()).includes('Session 1 flashcards'), `${tag} deck named`);
+    await page.keyboard.press('3');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => localStorage.setItem('cm-review-prefs', JSON.stringify({ flashcards: false })));
     await page.screenshot({ path: path.join(OUT, '..', `study-${phone ? 'phone' : 'desktop'}.png`) }).catch(() => {});
 
     // "Open in chat" from a review card lands on the highlight's turn.

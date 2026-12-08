@@ -51,6 +51,16 @@ function paragraph(r, topic, n = 3) {
   return out.join(' ');
 }
 
+/** Three [front, back] cards per session. */
+function flashcards(k) {
+  const n = 20 + (k % 8);
+  return [
+    [`How many usable hosts does a /${n} have?`, `${2 ** (32 - n) - 2}`],
+    [`Write the /${n} mask in dotted decimal.`, maskOf(n)],
+    [`Block size in the interesting octet for /${n}?`, `${256 - Number(maskOf(n).split('.').find((o) => o !== '255') ?? 256)}`],
+  ];
+}
+
 function sessionWidget(k, topic, r, total) {
   const sections = [];
   const md = [`# Session ${k} — ${topic}`];
@@ -117,6 +127,8 @@ function sessionWidget(k, topic, r, total) {
     quiz,
     ...sections.slice(14),
     checklist,
+    // ChatGPT's flashcard component; session 2 repeats session 1's deck (the build dedupes).
+    jsx('LearningFlashcards', `{title:${S(`Session ${k} flashcards`)},cards:${S(flashcards(k === 2 ? 1 : k))}}`),
     next,
   );
   const code =

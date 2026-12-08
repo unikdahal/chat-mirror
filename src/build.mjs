@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { renderToString } from 'preact-render-to-string';
 import { buildDil } from './dil/host.js';
-import { primitives, setTexRenderer, texKey } from './dil/primitives.js';
+import { primitives, setFlashcardSink, setTexRenderer, texKey } from './dil/primitives.js';
 import { texToHtml } from './render/tex.mjs';
 import { KDF, seal, siteKey } from './chunks.mjs';
 import { splitAnswer } from './split.mjs';
@@ -32,6 +32,26 @@ setTexRenderer((tex, opts) => {
   if (texCapture) texCapture[texKey(tex, !!opts?.display)] = html;
   return html;
 });
+
+// ...and every flashcard deck, so the library's review deck can include them.
+let cardCapture = null;
+setFlashcardSink(({ title, deck }) => cardCapture?.(title, deck));
+
+/** Text of a card side (a string, or markup a widget built). */
+function cardText(x) {
+  if (x == null) return '';
+  if (typeof x === 'string' || typeof x === 'number') return String(x).trim();
+  try {
+    return renderToString(x)
+      .replace(/<annotation[\s\S]*?<\/annotation>/g, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+  } catch {
+    return '';
+  }
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -137,6 +157,17 @@ function renderBlock(block, ctx) {
       const program = { code: block.code, constants: block.constants, components: block.components, codeBlocks, cdw: block.cdw };
       let inner;
       texCapture = {};
+      const seen = new Set();
+      cardCapture = (title, deck) => {
+        for (const c of deck) {
+          const front = cardText(c.front);
+          const back = cardText(c.back);
+          const id = crypto.createHash('sha1').update(`${front}\0${back}`).digest('base64url').slice(0, 12);
+          if (!front || !back || seen.has(id)) continue;
+          seen.add(id);
+          ctx.cards.push({ id, front, back, deck: title ? String(title) : '', turn: ctx.turn });
+        }
+      };
       try {
         inner = renderToString(buildDil(program, primitives));
       } catch (e) {
@@ -145,6 +176,7 @@ function renderBlock(block, ctx) {
       }
       if (Object.keys(texCapture).length) program.tex = texCapture;
       texCapture = null;
+      cardCapture = null;
       const n = ctx.widgets.length;
       ctx.widgets.push(program);
       // No state and no handlers: the server markup is already the final page, so skip
@@ -191,13 +223,14 @@ function estimateHeight(html) {
 }
 
 function renderChatPage(chat, { rel = '../../', locked = false } = {}) {
-  const ctx = { widgets: [], warnings: [], locked };
+  const ctx = { widgets: [], warnings: [], locked, cards: [], turn: '' };
   const answers = {}; // turn number -> answer HTML (a chunk of its own, loaded when scrolled near)
   const toc = [];
   const markdown = {}; // turnId -> markdown (assistant answers + prompts)
   const turnsHtml = chat.turns
     .map((turn, i) => {
       const id = `t${i + 1}`;
+      ctx.turn = id;
       if (turn.role === 'user') {
         const text = turn.blocks.find((b) => b.type === 'markdown')?.text || turn.blocks.find((b) => b.type === 'attachments')?.files?.[0]?.name || 'Prompt';
         toc.push({ id, text: firstLine(text, 90), kind: 'user', children: [], minutes: 0 });
@@ -274,7 +307,9 @@ ${turnsHtml}
     `# ${chat.title}\n\n` +
     chat.turns.map((t, i) => `## ${t.role === 'user' ? 'You' : 'Assistant'}\n\n${markdown[`t${i + 1}`] || ''}`).join('\n\n---\n\n') +
     '\n';
-  return { body, answers, widgets: ctx.widgets, warnings: ctx.warnings, title: chat.title, markdown, chatMd };
+  // One card per front/back across the chat (decks are often repeated in later answers).
+  const cards = [...new Map(ctx.cards.toReversed().map((c) => [c.id, c])).values()].reverse(); // first occurrence wins
+  return { body, answers, widgets: ctx.widgets, warnings: ctx.warnings, title: chat.title, markdown, chatMd, cards };
 }
 
 /** owner/repo for the "Add chat" box: from Actions env, or the local git remote. */
@@ -305,7 +340,7 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     // Chats given an explicit --order come first, in that order; the rest newest first.
     .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || (b.updated || 0) - (a.updated || 0))
     .map(
-      (e) => `<a class="cm-card" href="c/${esc(e.slug)}/index.html" data-chat-id="${esc(e.id)}" data-v="${esc(e.v)}" data-turns="${e.turns}" data-search="${esc((e.title + ' ' + e.preview).toLowerCase())}">
+      (e) => `<a class="cm-card" href="c/${esc(e.slug)}/index.html" data-chat-id="${esc(e.id)}" data-v="${esc(e.v)}"${e.cards ? ' data-cards' : ''} data-turns="${e.turns}" data-search="${esc((e.title + ' ' + e.preview).toLowerCase())}">
   <div class="cm-card-title">${esc(e.title)}</div>
   <div class="cm-card-progress" hidden><span></span></div>
   <div class="cm-card-preview">${esc(e.preview)}</div>
@@ -469,13 +504,14 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     // the browser and the service worker (cached once, kept across deploys until the chat
     // itself changes). Keyed by the site key on locked sites: it reveals nothing.
     const frame = password ? JSON.stringify({ body: page.body, title: page.title }) : '';
-    const v = hash([page.body, frame, ...Object.entries(page.answers).flat(), ...page.widgets.map((w) => JSON.stringify(w)), JSON.stringify(page.markdown), page.chatMd], key || undefined);
+    const v = hash([page.body, frame, ...Object.entries(page.answers).flat(), ...page.widgets.map((w) => JSON.stringify(w)), JSON.stringify(page.markdown), page.chatMd, JSON.stringify(page.cards)], key || undefined);
     const put = (name, ext, text) =>
       fs.writeFileSync(path.join(dir, `${name}.${password ? 'bin' : ext}`), password ? seal(text, key, `${slug}/${name}`) : text);
     for (const [n, answer] of Object.entries(page.answers)) put(`t/${n}`, n.endsWith('-rest') ? 'json' : 'html', answer);
     page.widgets.forEach((w, i) => put(`w/${i}`, 'json', JSON.stringify(w)));
     put('md', 'json', JSON.stringify(page.markdown));
     put('chat', 'md', page.chatMd);
+    if (page.cards.length) put('cards', 'json', JSON.stringify(page.cards));
     // Start fetching the first answer while the app script loads.
     // (Object key order puts integer keys first, so sort: "2-rest" comes before "4".)
     const first = Object.keys(page.answers).sort((a, b) => parseInt(a) - parseInt(b))[0];
@@ -508,6 +544,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
       model: password ? '' : chat.model,
       prompts: chat.turns.filter((x) => x.role === 'user').length,
       widgets: page.widgets.length,
+      cards: page.cards.length,
       locked: !!password,
       secret: password
         ? { title: chat.title, preview: firstLine(firstUser?.blocks.find((b) => b.type === 'markdown')?.text || '', 160), model: chat.model }
@@ -515,7 +552,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     });
     const gz = zlib.gzipSync(html).length;
     const largest = Math.max(...Object.values(page.answers).map((a) => a.length), 0);
-    log(`  ✓ ${slug}  ${(html.length / 1e3).toFixed(1)} kB shell (${(gz / 1e3).toFixed(1)} kB gz), largest answer ${(largest / 1e6).toFixed(2)} MB, ${page.widgets.length} widgets, ${Date.now() - t} ms`);
+    log(`  ✓ ${slug}  ${(html.length / 1e3).toFixed(1)} kB shell (${(gz / 1e3).toFixed(1)} kB gz), largest answer ${(largest / 1e6).toFixed(2)} MB, ${page.widgets.length} widgets, ${page.cards.length} flashcards, ${Date.now() - t} ms`);
   }
   // Locked sites: titles/previews travel encrypted and are revealed client-side with the password.
   let titleVault = null;

@@ -235,3 +235,18 @@
   margin: 0;
   color: var(--cm-muted);
 }
+.cm-study-box {
+  display: grid;
+  gap: 8px;
+}
+.cm-study-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--cm-muted);
+  padding: 0 4px;
+}
+.cm-review-a.is-flash {
+  color: var(--cm-fg);
+}

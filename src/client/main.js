@@ -384,6 +384,7 @@ function revealTitles(map) {
   const card = href && document.querySelector(`.cm-card[href="${href}"] .cm-card-title`);
   if (cont && card) cont.textContent = card.textContent;
   document.documentElement.classList.remove('cm-auto');
+  document.dispatchEvent(new Event('cm:unlocked')); // library search + review can read chats now
 }
 
 async function setupIndexVault() {
