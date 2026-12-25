@@ -1,0 +1,61 @@
+name: Rekey archives (one time)
+
+# Temporary: re-encrypts chats/ from CHAT_MIRROR_PASSWORD to CHAT_MIRROR_PASSWORD_NEW.
+# Runs when this file is pushed. Delete it once CHAT_MIRROR_PASSWORD has been updated.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rekey-once.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  rekey:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Re-encrypt and verify
+        env:
+          OLD_PW: ${{ secrets.CHAT_MIRROR_PASSWORD }}
+          NEW_PW: ${{ secrets.CHAT_MIRROR_PASSWORD_NEW }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { listChats, readChat, saveChat } from './src/store.mjs';
+          const { OLD_PW, NEW_PW } = process.env;
+          const stop = (m) => { console.error(m); process.exit(1); };
+          if (!OLD_PW) stop('CHAT_MIRROR_PASSWORD is missing');
+          if (!NEW_PW) stop('CHAT_MIRROR_PASSWORD_NEW is missing');
+          if (NEW_PW !== NEW_PW.trim()) stop('The new password starts or ends with a space or line break');
+          if (OLD_PW === NEW_PW) stop('Both passwords are the same');
+          const use = (pw) => { process.env.CHAT_MIRROR_PASSWORD = pw; };
+          // Read everything with the old password before writing anything.
+          use(OLD_PW);
+          const files = listChats().map((c) => c.file);
+          if (!files.length) stop('No archives found');
+          const before = new Map(files.map((f) => {
+            try { return [f, readChat(f)]; } catch { return stop(`Cannot open ${f} with the old password`); }
+          }));
+          use(NEW_PW);
+          for (const [f, chat] of before) if (saveChat(chat).file !== f) stop(`Unexpected file name for ${f}`);
+          const after = listChats().map((c) => c.file);
+          if (after.length !== files.length) stop('Archive count changed');
+          for (const f of after) {
+            if (JSON.stringify(readChat(f)) !== JSON.stringify(before.get(f))) stop(`Verification failed for ${f}`);
+          }
+          console.log(`Verified ${after.length} archive(s) with the new password`);
+          EOF
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add chats
+          git commit -m "Rekey archives"
+          git push
