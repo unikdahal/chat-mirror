@@ -18,7 +18,7 @@ import { renderToString } from 'preact-render-to-string';
 import { buildDil } from './dil/host.js';
 import { primitives, setFlashcardSink, setTexRenderer, texKey } from './dil/primitives.js';
 import { texToHtml } from './render/tex.mjs';
-import { KDF, seal, siteKey } from './chunks.mjs';
+import { KDF, sealFile, siteKey } from './chunks.mjs';
 import { splitAnswer } from './split.mjs';
 import { renderMarkdown, renderCode } from './render/markdown.mjs';
 import { listChats, readChat, slugify } from './store.mjs';
@@ -183,7 +183,7 @@ function renderBlock(block, ctx) {
       // the fetch + hydrate entirely (cheaper, and nothing to "activate" later).
       const interactive = /DIL\.use(?:State|Reducer|Effect|LayoutEffect|Ref)\b|"on[A-Z]\w*":|__chatgptClientDefinedWidget/.test(block.code);
       if (!interactive) return { html: `<div class="dl-root" data-wid="${n}" data-live="on" data-static>${inner}</div>` };
-      return { html: `<div class="dl-root" data-w="w/${n}.${ctx.locked ? 'bin' : 'json'}" data-wid="${n}">${inner}</div>` };
+      return { html: `<div class="dl-root" data-w="w/${n}.${ctx.locked ? 'enc.json' : 'json'}" data-wid="${n}">${inner}</div>` };
     }
     default:
       return { html: '' };
@@ -352,7 +352,7 @@ function indexPage(entries, { locked = false, titleVault = null } = {}) {
     title: 'Chat library',
     rel: '',
     bodyClass: 'cm-index',
-    extraHead: (titleVault ? '<link rel="preload" href="titles.bin" as="fetch" crossorigin="anonymous">' : '') + speculate('a.cm-card, a.cm-continue-card'),
+    extraHead: (titleVault ? '<link rel="preload" href="titles.enc.json" as="fetch" crossorigin="anonymous">' : '') + speculate('a.cm-card, a.cm-continue-card'),
     earlyHead: titleVault ? earlyScript(titleVault, './', 'titles') : '',
     body: `<header class="cm-top"><div class="cm-top-title"><h1>Chat library</h1><div class="cm-meta">${entries.length} conversation${entries.length === 1 ? '' : 's'}</div></div><button class="cm-icon-btn" type="button" aria-label="Toggle theme" data-toggle-theme>${ICON.sun}</button><button class="cm-icon-btn" type="button" aria-label="Settings" data-open-settings>${ICON.settings}</button></header>
 <main class="cm-library">
@@ -506,7 +506,7 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     const frame = password ? JSON.stringify({ body: page.body, title: page.title }) : '';
     const v = hash([page.body, frame, ...Object.entries(page.answers).flat(), ...page.widgets.map((w) => JSON.stringify(w)), JSON.stringify(page.markdown), page.chatMd, JSON.stringify(page.cards)], key || undefined);
     const put = (name, ext, text) =>
-      fs.writeFileSync(path.join(dir, `${name}.${password ? 'bin' : ext}`), password ? seal(text, key, `${slug}/${name}`) : text);
+      fs.writeFileSync(path.join(dir, `${name}.${password ? 'enc.json' : ext}`), password ? sealFile(text, key, `${slug}/${name}`) : text);
     for (const [n, answer] of Object.entries(page.answers)) put(`t/${n}`, n.endsWith('-rest') ? 'json' : 'html', answer);
     page.widgets.forEach((w, i) => put(`w/${i}`, 'json', JSON.stringify(w)));
     put('md', 'json', JSON.stringify(page.markdown));
@@ -515,8 +515,8 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
     // Start fetching the first answer while the app script loads.
     // (Object key order puts integer keys first, so sort: "2-rest" comes before "4".)
     const first = Object.keys(page.answers).sort((a, b) => parseInt(a) - parseInt(b))[0];
-    const ext = password ? 'bin' : first?.endsWith('-rest') ? 'json' : 'html';
-    const preload = [password && 'frame.bin', first && `t/${first}.${ext}`]
+    const ext = password ? 'enc.json' : first?.endsWith('-rest') ? 'json' : 'html';
+    const preload = [password && 'frame.enc.json', first && `t/${first}.${ext}`]
       .filter(Boolean)
       .map((u) => `<link rel="preload" href="${u}?v=${v}" as="fetch" crossorigin="anonymous">`)
       .join('\n');
@@ -557,8 +557,8 @@ export async function buildSite({ out = 'site', chatsDir = 'chats', password = p
   // Locked sites: titles/previews travel encrypted and are revealed client-side with the password.
   let titleVault = null;
   if (password) {
-    fs.writeFileSync(path.join(out, 'titles.bin'), seal(JSON.stringify(Object.fromEntries(entries.map((e) => [e.id, e.secret]))), siteKey(password), 'titles'));
-    titleVault = { ...KDF, chunk: 'titles.bin', aad: 'titles' };
+    fs.writeFileSync(path.join(out, 'titles.enc.json'), sealFile(JSON.stringify(Object.fromEntries(entries.map((e) => [e.id, e.secret]))), siteKey(password), 'titles'));
+    titleVault = { ...KDF, chunk: 'titles.enc.json', aad: 'titles' };
   }
   fs.writeFileSync(path.join(out, 'index.html'), indexPage(entries, { locked: !!password, titleVault }));
   // What is live: the library polls this after "Add chats" to know when a chat is published.

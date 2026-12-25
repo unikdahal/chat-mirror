@@ -294,13 +294,13 @@ export function precacheChat() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   const main = document.querySelector('[data-chat]');
   if (!main) return;
-  const bin = site.locked;
+  const locked = site.locked;
   const names = [
-    ...[...document.querySelectorAll('.cm-turn[data-chunk]')].map((t) => `${t.dataset.chunk}.${bin ? 'bin' : t.dataset.chunk.endsWith('-rest') ? 'json' : 'html'}`),
-    ...Array.from({ length: Number(main.dataset.widgets) || 0 }, (_, i) => `w/${i}.${bin ? 'bin' : 'json'}`),
-    bin ? 'md.bin' : 'md.json',
-    bin ? 'chat.bin' : 'chat.md',
-    ...(bin ? ['frame.bin'] : []),
+    ...[...document.querySelectorAll('.cm-turn[data-chunk]')].map((t) => `${t.dataset.chunk}.${locked ? 'enc.json' : t.dataset.chunk.endsWith('-rest') ? 'json' : 'html'}`),
+    ...Array.from({ length: Number(main.dataset.widgets) || 0 }, (_, i) => `w/${i}.${locked ? 'enc.json' : 'json'}`),
+    locked ? 'md.enc.json' : 'md.json',
+    locked ? 'chat.enc.json' : 'chat.md',
+    ...(locked ? ['frame.enc.json'] : []),
   ];
   const urls = [location.href.split(/[?#]/)[0], ...names.map((n) => new URL(versioned(n), location.href).href)];
   const send = () => navigator.serviceWorker.controller?.postMessage({ type: 'precache', urls });

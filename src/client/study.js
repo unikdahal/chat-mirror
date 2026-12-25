@@ -155,7 +155,7 @@ export function setupLibrarySearch() {
     corpus = Promise.all(
       [...list].map(async ([chatId, c]) => {
         try {
-          const text = await loadChunk(versioned(`${c.base}md.${site.locked ? 'bin' : 'json'}`, c.v), { key: site.key, aad: `${c.slug}/md` });
+          const text = await loadChunk(versioned(`${c.base}md.${site.locked ? 'enc.json' : 'json'}`, c.v), { key: site.key, aad: `${c.slug}/md` });
           const md = JSON.parse(text);
           return { chatId, turns: Object.entries(md).map(([turn, m]) => ({ turn, paras: paragraphs(m) })) };
         } catch {
@@ -342,7 +342,7 @@ export function loadFlashcards(known = chats()) {
       .filter(([, c]) => c.card.hasAttribute('data-cards'))
       .map(([chatId, c]) => {
         if (!flashCache.has(chatId)) {
-          const p = loadChunk(versioned(`${c.base}cards.${site.locked ? 'bin' : 'json'}`, c.v), { key: site.key, aad: `${c.slug}/cards` })
+          const p = loadChunk(versioned(`${c.base}cards.${site.locked ? 'enc.json' : 'json'}`, c.v), { key: site.key, aad: `${c.slug}/cards` })
             .then((text) => JSON.parse(text).map((x, i) => ({ ...x, kind: 'flash', id: `fc:${chatId}:${x.id}`, turnId: x.turn, created: i, chatId, chat: c })))
             .catch(() => {
               flashCache.delete(chatId); // offline and never fetched: try again later

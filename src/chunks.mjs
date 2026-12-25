@@ -6,11 +6,13 @@
 //   c/<slug>/w/<n>.*      one widget program, loaded when it is about to hydrate
 //   c/<slug>/md.*, chat.* markdown for copy / export / search
 //
-// Plain sites use .html/.json/.md (GitHub Pages gzips them). Locked sites use .bin:
+// Plain sites use .html/.json/.md (GitHub Pages gzips them). Locked sites use
+// .enc.json, an ordinary JSON file: {"v":2,"data":"<base64>"}, where data is
 //   iv (12 bytes) || AES-256-GCM( gzip(payload) ), additional data = the chunk's path
 // under one site key = PBKDF2-SHA256(password, SITE_SALT, 600k). The salt is stable
 // and public, so the browser derives the key once and keeps it (non-extractable,
-// IndexedDB) across pages and deploys; no base64, no per-page key derivation.
+// IndexedDB) across pages and deploys; no per-page key derivation. Base64 costs little on
+// the wire: GitHub Pages gzips .json.
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 
@@ -30,6 +32,9 @@ export function seal(text, key, aad) {
   const body = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 })), c.final()]);
   return Buffer.concat([iv, body, c.getAuthTag()]);
 }
+
+/** The published file for a locked chunk (`<name>.enc.json`). */
+export const sealFile = (text, key, aad) => JSON.stringify({ v: KDF.v, data: seal(text, key, aad).toString('base64') });
 
 export function open(buf, key, aad) {
   const d = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));

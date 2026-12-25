@@ -34,7 +34,9 @@ const base = `http://localhost:${server.address().port}/`;
 const fails = [];
 const check = (c, m) => (console.log(`${c ? '✓' : '✗'} ${m}`), c || fails.push(m));
 
-const all = fs.readdirSync(OUT, { recursive: true }).filter((f) => /\.(html|json|md)$/.test(f));
+const published = fs.readdirSync(OUT, { recursive: true });
+check(!published.some((f) => f.endsWith('.bin')) && published.includes('titles.enc.json'), 'encrypted chunks are published as .enc.json, no .bin files');
+const all = published.filter((f) => /\.(html|json|md)$/.test(f));
 const leaks = all.filter((f) => /computer networks study|subnet mask|lok sewa/i.test(fs.readFileSync(path.join(OUT, f), 'utf8')));
 check(leaks.length === 0, `no plaintext chat content in published files${leaks.length ? ': ' + leaks.join(', ') : ''}`);
 

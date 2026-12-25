@@ -2,9 +2,9 @@
 // must agree on the site key, chunk sealing and "Add chat" link sealing.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KDF, open, seal, siteKey } from '../src/chunks.mjs';
+import { KDF, open, seal, sealFile, siteKey } from '../src/chunks.mjs';
 import { unsealLink } from '../src/fetch.mjs';
-import { decryptChunk, deriveKey, sealWithKey } from '../src/client/vault.js';
+import { chunkBytes, decryptChunk, deriveKey, sealWithKey } from '../src/client/vault.js';
 
 const PW = 'correct horse battery staple';
 const browserKey = deriveKey(PW, KDF);
@@ -23,4 +23,11 @@ test('a chunk sealed by the build decrypts in the browser, and only under its ow
   assert.equal(open(buf, siteKey(PW), 'chat-x/t/2'), text);
   assert.equal(await decryptChunk(buf, await browserKey, 'chat-x/t/2'), text);
   await assert.rejects(decryptChunk(buf, await browserKey, 'chat-x/t/4'));
+});
+
+test('a published locked chunk is plain JSON that the browser can decrypt', async () => {
+  const text = '<p>answer ✓ ünïcode</p>'.repeat(50);
+  const file = JSON.parse(sealFile(text, siteKey(PW), 'chat-x/t/2'));
+  assert.deepEqual(Object.keys(file), ['v', 'data']);
+  assert.equal(await decryptChunk(chunkBytes(file), await browserKey, 'chat-x/t/2'), text);
 });

@@ -27,7 +27,7 @@ for (const a of [['add', extra, '--chats', path.join(work, 'chats')], ['build', 
 let root = A;
 let swSuffix = '';
 let offline = false; // drop connections (Playwright's setOffline does not cover service worker fetches)
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.md': 'text/markdown', '.bin': 'application/octet-stream', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.md': 'text/markdown', '.webmanifest': 'application/manifest+json' };
 const server = http
   .createServer((req, res) => {
     if (offline) return req.socket.destroy();

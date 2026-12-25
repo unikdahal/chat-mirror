@@ -136,11 +136,14 @@ export async function decryptChunk(buf, key, aad) {
   return gunzipText(gz);
 }
 
-/** Text of a chunk: plain files as-is, `.bin` files decrypted with the site key. */
+/** Encrypted bytes of a parsed `.enc.json` file. */
+export const chunkBytes = (file) => Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
+
+/** Text of a chunk: plain files as-is, `.enc.json` files decrypted with the site key. */
 export async function loadChunk(url, { key, aad } = {}) {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  if (!/\.bin(\?|$)/.test(url)) return res.text();
+  if (!/\.enc\.json(\?|$)/.test(url)) return res.text();
   if (!key) throw new Error('locked chunk without a key');
-  return decryptChunk(await res.arrayBuffer(), key, aad);
+  return decryptChunk(chunkBytes(await res.json()), key, aad);
 }

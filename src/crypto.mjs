@@ -52,7 +52,7 @@ return null}
 try{localStorage.setItem('cm-key','1')}catch(x){}
 try{performance.mark('cm:key');
 const te=new TextEncoder();
-const open=(n,a)=>fetch(n+'.bin'+(V&&!a?'?v='+V:''),{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).then((b)=>{b=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(a||m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+const open=(n,a)=>fetch(n+'.enc.json'+(V&&!a?'?v='+V:''),{credentials:'same-origin'}).then((r)=>{if(!r.ok)throw r.status;return r.json()}).then((j)=>{const b=Uint8Array.from(atob(j.data),(c)=>c.charCodeAt(0));return crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12),additionalData:te.encode(a||m.slug+'/'+n)},e.key,b.subarray(12))}).then((g)=>new Response(new Blob([g]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
 ${
   kind === 'titles'
     ? `const map=JSON.parse(await open('titles','titles'));
@@ -65,7 +65,7 @@ await ready();
 performance.mark('cm:frame');
 document.body.classList.remove('cm-locked');document.body.innerHTML=f.body;document.title=f.title;
 const warm={};
-for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.bin(\\?.*)?$/,'');(warm[n]=open(n)).catch(()=>{})}
+for(const l of document.querySelectorAll('link[rel=preload][href^="t/"]')){const n=l.getAttribute('href').replace(/\\.enc\\.json(\\?.*)?$/,'');(warm[n]=open(n)).catch(()=>{})}
 return{key:e.key,slug:m.slug,warm}`
 }}catch(x){return null}})();</script>`.replace(/\n/g, '');
 }

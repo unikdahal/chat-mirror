@@ -67,6 +67,8 @@ async function store(cache, req, res) {
   const url = new URL(req.url);
   if (url.searchParams.has('v')) {
     for (const old of await cache.keys(req, { ignoreSearch: true })) if (old.url !== req.url) await cache.delete(old);
+    // Locked chunks used to be .bin: drop that copy once the .enc.json one is here.
+    if (url.pathname.endsWith('.enc.json')) await cache.delete(url.origin + url.pathname.replace(/\.enc\.json$/, '.bin'), { ignoreSearch: true });
   }
   await cache.put(url.searchParams.has('find') ? url.origin + url.pathname : req, res.clone());
   return res;

@@ -21,7 +21,7 @@ export function chunk(name, plainExt) {
     warm.delete(name);
     return p;
   }
-  return loadChunk(versioned(`${name}.${site.locked ? 'bin' : plainExt}`), { key: site.key, aad: `${site.slug}/${name}` });
+  return loadChunk(versioned(`${name}.${site.locked ? 'enc.json' : plainExt}`), { key: site.key, aad: `${site.slug}/${name}` });
 }
 
 /** Chunk promises started by the inline bootstrap (see EARLY in src/crypto.mjs). */
@@ -33,7 +33,7 @@ export function adoptWarm(map) {
 /** The answers the page preloads (the first one): fetch + decrypt now, alongside the frame. */
 export function warmFirstAnswers() {
   for (const link of document.querySelectorAll('link[rel=preload][href^="t/"]')) {
-    const name = link.getAttribute('href').replace(/\?.*$/, '').replace(/\.(bin|html|json)$/, '');
+    const name = link.getAttribute('href').replace(/\?.*$/, '').replace(/\.(enc\.json|html|json)$/, '');
     if (!warm.has(name)) {
       const p = chunk(name, name.endsWith('-rest') ? 'json' : 'html');
       p.catch(() => warm.delete(name));

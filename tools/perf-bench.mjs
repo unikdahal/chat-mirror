@@ -26,7 +26,7 @@ const slow = args.includes('--slow');
 const runs = Number(opt('runs', 3));
 const password = process.env[opt('password-env', 'BENCH_PASSWORD')] || '';
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
 let served = 0; // bytes sent by the server (what the network carried)
 const server = http.createServer((req, res) => {
   const end = res.end.bind(res);
